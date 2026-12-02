@@ -66,6 +66,22 @@ def _directory(raw: object, name: str) -> str:
     return parse_mount_path(value, field_name=f"Volcano {name}")
 
 
+def _image_pull_secrets(raw: object) -> list[str]:
+    """Validate existing namespace Secret names without accepting credentials."""
+    names = _strings(raw, "image_pull_secrets")
+    for name in names:
+        if len(name) > 253 or not re.fullmatch(
+            r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?"
+            r"(?:\.[a-z0-9](?:[-a-z0-9]*[a-z0-9])?)*",
+            name,
+        ):
+            raise ConfigError(
+                "Volcano image_pull_secrets entries must be Kubernetes "
+                "DNS-subdomain Secret names of at most 253 characters."
+            )
+    return names
+
+
 @dataclass
 class SchedulingOpts:
     """Job-wide scheduler, gang size, and pod placement settings."""
@@ -266,6 +282,7 @@ class VolcanoBackendOpts:
     temp_dir: str = "/tmp"
     blobfuse: BlobfuseOpts = field(default_factory=BlobfuseOpts)
     kubectl_timeouts: KubectlTimeouts = field(default_factory=KubectlTimeouts)
+    image_pull_secrets: list[str] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, raw: object) -> VolcanoBackendOpts:
@@ -281,4 +298,5 @@ class VolcanoBackendOpts:
             temp_dir=_directory(raw.get("temp_dir", "/tmp"), "temp_dir"),
             blobfuse=BlobfuseOpts.from_dict(raw.get("blobfuse")),
             kubectl_timeouts=KubectlTimeouts.from_dict(raw.get("kubectl_timeouts")),
+            image_pull_secrets=_image_pull_secrets(raw.get("image_pull_secrets", [])),
         )

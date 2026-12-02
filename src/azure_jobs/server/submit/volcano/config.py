@@ -598,6 +598,10 @@ def build_volcano_job(
             "tolerations": tolerations,
             "containers": [container],
         }
+        if settings.image_pull_secrets:
+            pod_spec["imagePullSecrets"] = [
+                {"name": name} for name in settings.image_pull_secrets
+            ]
 
         affinity: dict[str, Any] = {}
         if cfg.nodes > 1 and scheduling.pod_anti_affinity != "none":

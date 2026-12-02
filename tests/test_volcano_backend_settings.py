@@ -56,6 +56,7 @@ def test_settings_survive_template_wire_and_manifest(placement: str) -> None:
         "temp_dir": "/remote/tmp",
         "blobfuse": {"cache_dir": "/remote/cache", "version": "2.6.1"},
         "kubectl_timeouts": {"default": 90, "exec": 300},
+        "image_pull_secrets": ["registry-pull", "registry.backup"],
     }
     template = Template.from_dict({
         "target": {"service": "volcano", "namespace": "training"},
@@ -76,6 +77,9 @@ def test_settings_survive_template_wire_and_manifest(placement: str) -> None:
         container = pod["containers"][0]
         assert pod["schedulerName"] == "custom-scheduler"
         assert pod["restartPolicy"] == "OnFailure"
+        assert pod["imagePullSecrets"] == [
+            {"name": "registry-pull"}, {"name": "registry.backup"}
+        ]
         assert container["command"] == ["/usr/bin/bash", "-c"]
         assert container["resources"]["requests"]["example.com/rdma"] == "2"
         assert container["resources"]["limits"]["example.com/rdma"] == "2"
@@ -101,6 +105,14 @@ def test_settings_survive_template_wire_and_manifest(placement: str) -> None:
 @pytest.mark.parametrize(
     "raw",
     [
+        {"image_pull_secrets": "registry-pull"},
+        {"image_pull_secrets": None},
+        {"image_pull_secrets": [{"name": "registry-pull"}]},
+        {"image_pull_secrets": [""]},
+        {"image_pull_secrets": ["Registry-Pull"]},
+        {"image_pull_secrets": ["namespace/registry-pull"]},
+        {"image_pull_secrets": ["registry..pull"]},
+        {"image_pull_secrets": ["a" * 254]},
         {"scheduling": {"typo": 1}},
         {"scheduling": {"plugins": []}},
         {"scheduling": {"plugins": {"svc": "--flag"}}},
@@ -141,6 +153,14 @@ def test_gang_size_cannot_exceed_pod_count() -> None:
     )
     with pytest.raises(ConfigError, match="cannot exceed"):
         build_volcano_job(cfg, namespace="training")
+
+
+@pytest.mark.parametrize("raw", [{}, {"image_pull_secrets": []}])
+def test_omitted_pull_secrets_preserve_service_account_defaults(raw: dict) -> None:
+    cfg = VolcanoConfig(name="public-image", settings=_settings(**raw))
+    job = build_volcano_job(cfg, namespace="training")
+    for task in job["spec"]["tasks"]:
+        assert "imagePullSecrets" not in task["template"]["spec"]
 
 
 def test_namespace_deadline_reaches_kubectl() -> None:

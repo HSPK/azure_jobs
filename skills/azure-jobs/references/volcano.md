@@ -57,6 +57,12 @@ Read [templates](templates.md#heterogeneous-volcano-tasks) for the schema.
 
 ## Backend controls
 
+Private job images can reference existing target-namespace Secrets with
+`config._extra.volcano.image_pull_secrets: [registry-pull]`. This emits
+`spec.imagePullSecrets` on each homogeneous or heterogeneous task Pod. Use
+Secret names only, never credential contents. Omitted or empty lists leave
+ServiceAccount defaults unchanged; existing Pods are not retroactively updated.
+
 The workdir has no aj-imposed size cap and shares node-local disk; see
 [workdir settings](templates.md#volcano-workdir-and-backend-controls) for
 `workdir_mount_path`, `$AJ_WORKDIR`, per-Task overrides, and storage limits.
