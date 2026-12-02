@@ -217,6 +217,7 @@ def test_backend_controls_apply_to_each_heterogeneous_task(tmp_path: Path) -> No
         },
         "runtime": {"shell": ["/usr/bin/bash", "-c"], "restart_policy": "OnFailure"},
         "rdma": {"resource_name": "example.com/rdma", "resource_count": 2},
+        "image_pull_secrets": ["private-registry"],
     })
     rebuilt = _spec_from_payload(request.to_dict())
     job = build_volcano_job(
@@ -226,6 +227,7 @@ def test_backend_controls_apply_to_each_heterogeneous_task(tmp_path: Path) -> No
     for task in job["spec"]["tasks"]:
         pod = task["template"]["spec"]
         container = pod["containers"][0]
+        assert pod["imagePullSecrets"] == [{"name": "private-registry"}]
         assert pod["schedulerName"] == "custom"
         assert pod["restartPolicy"] == "OnFailure"
         assert "podAntiAffinity" not in pod.get("affinity", {})

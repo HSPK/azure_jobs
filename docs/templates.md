@@ -331,6 +331,13 @@ Optional controls live under `config._extra.volcano`. Omitted fields preserve
 the existing backend defaults; the same controls apply to all homogeneous and
 heterogeneous task Pods.
 
+Set `image_pull_secrets: [registry-pull]` under `config._extra.volcano` to
+reference existing image-pull Secrets in the target namespace. Names are
+validated and emitted as `spec.imagePullSecrets` on every task Pod. This does
+not create or read Secrets, and credentials must not be stored in templates.
+Omitting the field or using an empty list preserves ServiceAccount defaults.
+Existing Pods are not changed by updating a template.
+
 ```yaml
 config:
   _extra:
