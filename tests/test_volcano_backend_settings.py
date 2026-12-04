@@ -347,7 +347,7 @@ def test_blobfuse_version_pin_checks_the_installed_binary(
         mounts=[BlobMount("data", "account", "container", "/mnt/data", "dummy")],
         settings=_settings(blobfuse={"version": pin}),
     )
-    script = "\n".join(plan.setup_lines()).split("if _aj_install_blobfuse2; then")[0]
+    script = shlex.join(shlex.split(plan.setup_lines()[0])[:8])
     script = script.replace("/mnt/aj-scripts", str(volcano_runtime_dir))
     script += f'\nblobfuse2() {{ echo "blobfuse2 version: {installed}"; }}\n_aj_blobfuse_matches'
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
@@ -366,7 +366,7 @@ def test_blobfuse_config_preserves_custom_temp_and_cache_paths(
         mounts=[BlobMount("data", "account", "container", "/mnt/data", "dummy")],
         settings=_settings(temp_dir=str(temp), blobfuse={"cache_dir": str(cache)}),
     )
-    script = "\n".join(plan.setup_lines()).split("if _aj_install_blobfuse2; then")[0]
+    script = shlex.join(shlex.split(plan.setup_lines()[0])[:8])
     script = script.replace("/mnt/aj-scripts", str(volcano_runtime_dir))
     script += (
         f"\n_aj_write_config {shlex.quote(str(config))} "

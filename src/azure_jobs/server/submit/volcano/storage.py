@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import datetime as _dt
 import re
-import shlex
 import subprocess
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -112,31 +111,18 @@ class BlobMountPlan:
             self.settings.blobfuse.cache_dir
             or f"{self.settings.temp_dir}/aj-blobfuse-cache"
         )
-        lines = [
-            source_script(
-                "mount_blobfuse.sh", REFRESH_SECONDS, version,
-                self.settings.temp_dir, cache_dir,
-                int(bool(self.settings.blobfuse.version)), re.escape(version),
-            ),
-            "if _aj_install_blobfuse2; then",
-        ]
+        mounts: list[str] = []
         for mount in self.mounts:
-            lines.append(
-                "    _aj_blob_mount "
-                f"{shlex.quote(mount.key)} "
-                f"{shlex.quote(mount.mount_dir)} "
-                f"{shlex.quote(mount.account)} "
-                f"{shlex.quote(mount.container)} "
-                f"{shlex.quote(mount.sas_path)} || exit 1"
-            )
-        lines += [
-            "else",
-            "    _aj_warn 'blobfuse2 unavailable; blob mounts are required'",
-            "    exit 1",
-            "fi",
-            "",
-        ]
-        return lines
+            mounts.extend([
+                mount.key, mount.mount_dir, mount.account,
+                mount.container, mount.sas_path,
+            ])
+        return [source_script(
+            "mount_blobfuse.sh", REFRESH_SECONDS, version,
+            self.settings.temp_dir, cache_dir,
+            int(bool(self.settings.blobfuse.version)), re.escape(version),
+            *mounts,
+        )]
 
 
 def _mint_sas(account: str, container: str, expiry_hours: int) -> str:

@@ -304,9 +304,14 @@ operations. ConfigMaps are retained for reuse, not deleted with individual Jobs.
 Their contents contain no per-job parameters or credentials.
 
 Job arguments contain short calls to those files rather than the public script
-bodies. The configured Shell, user `setup`, and job commands remain in the Job;
-this is not a guarantee of WAF acceptance, and creating the ConfigMap still
-sends script contents through the Kubernetes API.
+bodies. With Blob code upload, per-task workdir preparation, user `setup`, rank
+setup, and job commands are also shipped as ordinary files under the reserved
+`aj_volcano_startup/` directory in the code archive. They are covered by its
+SHA-256 verification and sourced after mounting storage and downloading code,
+so setup exports remain available to the job command. The configured Shell is
+unchanged. The kubectl-exec upload strategy retains its existing inline setup.
+This is not a guarantee of gateway acceptance, and creating the public
+ConfigMap still sends script contents through the Kubernetes API.
 
 Volcano runs copied code under `/mnt/aj-workdir` on a per-Pod, disk-backed
 `emptyDir` with no aj-imposed size limit. It shares the node's available local

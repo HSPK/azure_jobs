@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import shlex
 from unittest.mock import patch
 
 import pytest
@@ -166,7 +167,7 @@ class TestBlobMountsInPodSpec:
             _config(), namespace="ns", blob_plan=plan, code_setup_lines=["echo code"]
         )
         script = spec["spec"]["tasks"][0]["template"]["spec"]["containers"][0]["args"][0]
-        assert script.index("_aj_blob_mount") < script.index("echo code")
+        assert script.index("mount_blobfuse.sh") < script.index("echo code")
 
     def test_no_storage_leaves_the_pod_unprivileged(self):
         spec = build_volcano_job(_config(), namespace="ns")
@@ -178,16 +179,42 @@ class TestBlobMountsInPodSpec:
 class TestMountFailureIsFatal:
     """A mount that silently fails would let a job train on an empty dir."""
 
-    def test_mount_failure_aborts_the_job(self, storage):
-        lines = _plan(storage).setup_lines()
-        mount = next(line for line in lines if "_aj_blob_mount " in line)
-        assert mount.endswith("|| exit 1")
-        assert "|| true" not in mount
+    @pytest.mark.parametrize(("install_status", "mount_status"), [(1, 0), (0, 1)])
+    def test_mount_failures_abort_startup(
+        self, storage, volcano_runtime_dir, install_status, mount_status,
+    ):
+        source = shlex.split(_plan(storage).setup_lines()[0])[:8]
+        source[1] = str(volcano_runtime_dir / "mount_blobfuse.sh")
+        script = shlex.join(source) + "\n"
+        script += (
+            f"_aj_install_blobfuse2() {{ return {install_status}; }}\n"
+            f"_aj_blob_mount() {{ return {mount_status}; }}\n"
+            "_aj_mount_storage data /mnt/data account container /token\n"
+            "echo should-not-run\n"
+        )
+        result = subprocess.run(
+            ["bash", "-e", "-c", script], capture_output=True, text=True,
+        )
+        assert result.returncode != 0
+        assert "should-not-run" not in result.stdout
 
-    def test_missing_blobfuse2_aborts_the_job(self, storage):
-        lines = _plan(storage).setup_lines()
-        tail = lines[lines.index("else"):]
-        assert "    exit 1" in tail
+    def test_mount_entrypoint_preserves_argument_groups(self, tmp_path, volcano_runtime_dir):
+        from azure_jobs.server.submit.volcano.storage import BlobMount, BlobMountPlan
+
+        calls = tmp_path / "mounts.txt"
+        plan = BlobMountPlan(mounts=[
+            BlobMount("first", "account", "one", "/mnt/first space", ""),
+            BlobMount("second", "account", "two", "/mnt/second", ""),
+        ])
+        script = (
+            "blobfuse2() { echo 'blobfuse2 version: 2.5.4'; }\n"
+            f"mountpoint() {{ printf '%s\\n' \"$2\" >> {shlex.quote(str(calls))}; }}\n"
+            + "\n".join(plan.setup_lines()).replace(
+                "/mnt/aj-scripts", str(volcano_runtime_dir),
+            )
+        )
+        subprocess.run(["bash", "-e", "-c", script], check=True, capture_output=True)
+        assert calls.read_text().splitlines() == ["/mnt/first space", "/mnt/second"]
 
     def test_mount_is_verified_after_blobfuse2_returns(self, storage):
         script = build_scripts_config_map("ns")["data"]["mount_blobfuse.sh"]

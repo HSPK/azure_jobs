@@ -17,6 +17,7 @@ class CodeUploadResult:
     error: str = ""
     pod_setup_lines: list[str] = field(default_factory=list)
     code_path: str = ""
+    startup_scripts: dict[str, str] = field(default_factory=dict)
 
 @runtime_checkable
 class CodeUploader(Protocol):

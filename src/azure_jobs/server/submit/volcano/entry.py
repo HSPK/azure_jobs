@@ -253,6 +253,7 @@ def _submit_via_volcano(
             code_setup_lines=upload_result.pod_setup_lines or None,
             code_path=upload_result.code_path or None,
             blob_plan=blob_plan,
+            startup_scripts=upload_result.startup_scripts or None,
         )
     except Exception as exc:
         log.exception("Failed to build Volcano job spec for %s", request.name)

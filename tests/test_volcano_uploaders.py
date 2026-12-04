@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import subprocess
+import os
+import shlex
+import tarfile
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
@@ -18,7 +21,7 @@ from azure_jobs.server.submit.volcano import (
     pick_uploader,
     resolve_namespace,
 )
-from azure_jobs.server.submit.volcano.config import VolcanoConfig
+from azure_jobs.server.submit.volcano.config import STARTUP_SCRIPT_DIR, VolcanoConfig
 from azure_jobs.server.submit.volcano.entry import submit_via_volcano
 from azure_jobs.server.submit.volcano.uploaders import blob as blob_mod
 from azure_jobs.server.submit.volcano.runtime_scripts import (
@@ -268,6 +271,91 @@ class TestKubectlExecUploader:
 
 
 class TestBlobUploader:
+    @pytest.mark.parametrize("setup_fails", [False, True])
+    def test_archived_startup_preserves_setup_environment_and_failure(
+        self, tmp_path: Path, volcano_runtime_dir: Path, setup_fails: bool,
+    ):
+        code = tmp_path / "source code"
+        code.mkdir()
+        (code / "input.txt").write_text("input", encoding="utf-8")
+        cfg = _vol_cfg(
+            name="archive-startup", nodes=2, code_dir=str(code),
+            workdir_mount_path=str(tmp_path / "work dir"),
+            setup_commands=[
+                "export AJ_TEST_SETTING='configured value'",
+                *(["false"] if setup_fails else []),
+            ],
+            command=['printf "%s" "$AJ_TEST_SETTING" > receipt.txt'],
+        )
+        request = JobSpec(name=cfg.name, service="volcano", extra=_blob_extra(
+            storage_account="account", container="code",
+        ))
+        files: dict[str, bytes] = {}
+
+        def capture(_url, _sas, archive_path, _emit):
+            with tarfile.open(archive_path, "r:gz") as archive:
+                for member in archive.getmembers():
+                    handle = archive.extractfile(member)
+                    assert handle is not None
+                    files[member.name] = handle.read()
+
+        with (
+            patch.object(blob_mod, "_generate_sas_token", return_value="test-credential"),
+            patch.object(blob_mod, "_put_blob", side_effect=capture),
+        ):
+            result = BlobUploader().prepare(cfg, request, namespace="training")
+        assert result.ok, result.error
+        assert set(result.startup_scripts) == {"master", "worker"}
+        job = build_volcano_job(
+            cfg, namespace="training", code_path=result.code_path,
+            code_setup_lines=result.pod_setup_lines,
+            startup_scripts=result.startup_scripts,
+        )
+        for task in job["spec"]["tasks"]:
+            script = task["template"]["spec"]["containers"][0]["args"][0]
+            assert "AJ_TEST_SETTING" not in script
+            assert "receipt.txt" not in script
+            assert result.startup_scripts[task["name"]] in script
+            assert script.index("blob_download.sh") < script.index(STARTUP_SCRIPT_DIR)
+        assert all(b"test-credential" not in content for content in files.values())
+
+        extracted = tmp_path / "downloaded code"
+        for name, content in files.items():
+            path = extracted / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        startup = extracted / STARTUP_SCRIPT_DIR / "master.sh"
+        startup.write_text(
+            startup.read_text().replace("/mnt/aj-scripts", str(volcano_runtime_dir)),
+            encoding="utf-8",
+        )
+        completed = subprocess.run(
+            ["bash", "-lc", ". " + shlex.quote(str(startup))],
+            env={**os.environ, "_aj_code_dir": str(extracted), "HOSTNAME": "job-master-0"},
+            capture_output=True, text=True,
+        )
+        receipts = list((tmp_path / "work dir").rglob("receipt.txt"))
+        if setup_fails:
+            assert completed.returncode != 0
+            assert not receipts
+        else:
+            assert completed.returncode == 0, completed.stderr
+            assert len(receipts) == 1
+            assert receipts[0].read_text() == "configured value"
+            assert (receipts[0].parent / "input.txt").read_text() == "input"
+
+    def test_reserved_startup_directory_is_not_overwritten(self, tmp_path: Path):
+        (tmp_path / STARTUP_SCRIPT_DIR).mkdir()
+        cfg = _vol_cfg(code_dir=str(tmp_path))
+        request = JobSpec(name=cfg.name, service="volcano", extra=_blob_extra(
+            storage_account="account", container="code",
+        ))
+        with patch.object(blob_mod, "_put_blob") as upload:
+            result = BlobUploader().prepare(cfg, request, namespace="training")
+        assert not result.ok
+        assert "reserved" in result.error
+        upload.assert_not_called()
+
     def test_rejects_missing_required_fields(self):
         cfg = _vol_cfg()
         spec = JobSpec(name="j", service="volcano", extra={**(_blob_extra())})
