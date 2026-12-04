@@ -13,7 +13,8 @@
 # rewrites the blobfuse2 config, which blobfuse2 reloads in place.
 #
 # Arguments: refresh seconds, version, temp directory, cache directory,
-# require exact version (0/1), and the version escaped for grep -E.
+# require exact version (0/1), the version escaped for grep -E, then optional
+# mount groups: identifier, mount directory, account, container, SAS file.
 
 _aj_log() { echo "[aj-blob] $*"; }
 _aj_warn() { echo "[aj-blob] $*" >&2; }
@@ -390,3 +391,18 @@ _aj_blob_mount() {
         ) &
     fi
 }
+
+_aj_mount_storage() {
+    if ! _aj_install_blobfuse2; then
+        _aj_warn 'blobfuse2 unavailable; blob mounts are required'
+        return 1
+    fi
+    while [ "$#" -gt 0 ]; do
+        _aj_blob_mount "$1" "$2" "$3" "$4" "$5" || return 1
+        shift 5
+    done
+}
+
+if [ "$#" -gt 6 ]; then
+    _aj_mount_storage "${@:7}" || return 1
+fi

@@ -25,6 +25,7 @@ from azure_jobs.server.submit.archive import (
 from azure_jobs.shared.job.spec import JobEvent
 from azure_jobs.shared.utils.format import format_size
 
+from ..config import STARTUP_SCRIPT_DIR, build_startup_scripts
 from ..runtime_scripts import source_script
 from .base import CodeUploader, CodeUploadResult, EmitFn
 
@@ -146,6 +147,8 @@ def _tar_gz(
     ignore: list[str],
     dest_tar: Path,
     emit: EmitFn,
+    *,
+    extra_files: dict[str, str] | None = None,
 ) -> ArchiveMetadata:
     def _on_progress(completed: int, total: int, current: str) -> None:
         if completed == 0 or completed % 50 == 0 or completed == total:
@@ -163,6 +166,7 @@ def _tar_gz(
             src_dir,
             dest_tar,
             ignore_patterns=ignore,
+            extra_files=extra_files,
             on_progress=_on_progress,
         )
     except ArchiveError as exc:
@@ -310,6 +314,20 @@ class BlobUploader(CodeUploader):
 
         tmp_tar: Path | None = None
         try:
+            if (code_path / STARTUP_SCRIPT_DIR).exists():
+                raise BlobUploadError(
+                    f"{STARTUP_SCRIPT_DIR!r} is reserved for AJ startup files; "
+                    "rename that directory in the submitted code tree."
+                )
+            startup_scripts = build_startup_scripts(cfg)
+            startup_files = {
+                role: f"{STARTUP_SCRIPT_DIR}/{role}.sh"
+                for role in startup_scripts
+            }
+            extra_files = {
+                startup_files[role]: script
+                for role, script in startup_scripts.items()
+            }
             fd, tmp_name = tempfile.mkstemp(
                 prefix=f"aj-code-{cfg.name}-",
                 suffix=".tgz",
@@ -321,6 +339,7 @@ class BlobUploader(CodeUploader):
                 list(cfg.code_ignore),
                 tmp_tar,
                 emit,
+                extra_files=extra_files,
             )
             blob_rel = (
                 f"{opts.upload_dir.strip('/')}/{archive.code_hash}.tgz"
@@ -402,6 +421,10 @@ class BlobUploader(CodeUploader):
                 temp_dir=cfg.settings.temp_dir,
             ),
             code_path=extract_dir,
+            startup_scripts={
+                role: f"{extract_dir}/{path}"
+                for role, path in startup_files.items()
+            },
         )
 
 __all__ = ["BlobUploader", "BlobUploadError"]

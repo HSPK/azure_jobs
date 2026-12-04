@@ -51,7 +51,7 @@ def test_job_references_shared_scripts_without_embedding_them() -> None:
         assert "blob_download.sh" in script
         assert "distributed_preamble.sh 2" in script
         assert "echo setup" in script and "python train.py" in script
-        assert script.index("_aj_blob_mount ") < script.index("blob_download.sh")
+        assert script.index("mount_blobfuse.sh") < script.index("blob_download.sh")
         assert script.index("install_azcopy.sh") < script.index("blob_download.sh")
         assert "read-secret" in script
         assert "mount-secret" not in script

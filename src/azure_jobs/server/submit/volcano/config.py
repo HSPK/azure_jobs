@@ -29,6 +29,58 @@ log = logging.getLogger(__name__)
 def _load_distributed_preamble(nodes: int) -> list[str]:
     return [runtime_scripts.source_script("distributed_preamble.sh", nodes)]
 
+
+STARTUP_SCRIPT_DIR = "aj_volcano_startup"
+
+
+def _workdir_path(cfg: VolcanoConfig, task: VolcanoTaskConfig | None) -> str:
+    return parse_workdir_mount_path(
+        (task.workdir_mount_path or cfg.workdir_mount_path)
+        if task else cfg.workdir_mount_path
+    ) or C.WORKDIR_MOUNT_PATH
+
+
+def _startup_lines(
+    cfg: VolcanoConfig, task: VolcanoTaskConfig | None, code_source: str,
+) -> list[str]:
+    lines: list[str] = []
+    if code_source:
+        run_wd = f"{_workdir_path(cfg, task)}/{code_asset_name(cfg.name)}/wd"
+        lines.extend([
+            f"AJ_WORKDIR={shlex.quote(run_wd)}",
+            'mkdir -p "$AJ_WORKDIR"',
+            f'cp -a {code_source}/. "$AJ_WORKDIR"/',
+            'cd "$AJ_WORKDIR"',
+            "export AJ_WORKDIR",
+        ])
+    if task is not None:
+        lines.append(runtime_scripts.source_script(
+            "heterogeneous_preamble.sh", task.rank_base,
+        ))
+        lines.extend(task.setup_commands)
+    else:
+        lines.extend(cfg.setup_commands)
+        lines.extend(_load_distributed_preamble(cfg.nodes))
+    lines.extend(task.command if task else cfg.command)
+    return lines
+
+
+def build_startup_scripts(cfg: VolcanoConfig) -> dict[str, str]:
+    """Files shipped inside the verified code archive, not Kubernetes objects."""
+    tasks: list[tuple[str, VolcanoTaskConfig | None]] = (
+        [(task.name, task) for task in cfg.tasks]
+        if cfg.tasks else [(C.TASK_MASTER, None)]
+    )
+    if not cfg.tasks and cfg.nodes > 1:
+        tasks.append((C.TASK_WORKER, None))
+    return {
+        role: "set -eo pipefail\n" + "\n".join(
+            _startup_lines(cfg, task, '"${_aj_code_dir:?code directory missing}"')
+        ) + "\n"
+        for role, task in tasks
+    }
+
+
 def _kubectl_namespace(
     context: str = "", *, timeout: float = C.KUBECTL_NAMESPACE_TIMEOUT
 ) -> str:
@@ -350,6 +402,7 @@ def build_volcano_job(
     code_setup_lines: list[str] | None = None,
     code_path: str | None = None,
     blob_plan: BlobMountPlan | None = None,
+    startup_scripts: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Build a Volcano Job spec dict from config.
 
@@ -411,15 +464,9 @@ def build_volcano_job(
             )
         rdma = task.rdma if task else cfg.rdma
         image = task.image if task else cfg.image
-        setup_commands = task.setup_commands if task else cfg.setup_commands
-        command = task.command if task else cfg.command
         env_vars = task.env_vars if task else cfg.env_vars
         shm_size = task.shm_size if task else cfg.shm_size
-        workdir_mount_path = parse_workdir_mount_path(
-            (task.workdir_mount_path or cfg.workdir_mount_path)
-            if task
-            else cfg.workdir_mount_path
-        ) or C.WORKDIR_MOUNT_PATH
+        workdir_mount_path = _workdir_path(cfg, task)
         capabilities = task.capabilities if task else cfg.capabilities
         scratch_mount_path = (
             task.scratch_mount_path if task else cfg.scratch_mount_path
@@ -449,28 +496,14 @@ def build_volcano_job(
         )
 
         script_lines = list(script_prefix)
-        if code_path:
-            run_wd = f"{workdir_mount_path}/{code_asset_name(cfg.name)}/wd"
-            script_lines.extend(
-                [
-                    f"AJ_WORKDIR={shlex.quote(run_wd)}",
-                    'mkdir -p "$AJ_WORKDIR"',
-                    f"cp -a {shlex.quote(code_path)}/. \"$AJ_WORKDIR\"/",
-                    'cd "$AJ_WORKDIR"',
-                    "export AJ_WORKDIR",
-                ]
-            )
-        if task is not None:
-            script_lines.append(
-                runtime_scripts.source_script(
-                    "heterogeneous_preamble.sh", task.rank_base,
-                )
-            )
-            script_lines.extend(setup_commands)
+        if startup_scripts is not None:
+            if role not in startup_scripts:
+                raise ConfigError(f"Code archive is missing the startup script for {role!r}.")
+            script_lines.append(". " + shlex.quote(startup_scripts[role]))
         else:
-            script_lines.extend(setup_commands)
-            script_lines.extend(_load_distributed_preamble(cfg.nodes))
-        script_lines.extend(command)
+            script_lines.extend(_startup_lines(
+                cfg, task, shlex.quote(code_path) if code_path else "",
+            ))
         script = "\n".join(script_lines)
 
         resources: dict[str, Any] = {

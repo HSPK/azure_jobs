@@ -16,6 +16,7 @@ from azure_jobs.client.cli import main
 from azure_jobs.server.resources import _spec_from_payload
 from azure_jobs.server.submit.volcano.runtime_scripts import source_script
 from azure_jobs.server.submit.volcano.config import (
+    build_startup_scripts,
     build_volcano_config_from_request,
     build_volcano_job,
 )
@@ -152,6 +153,28 @@ def _container(job: dict, name: str) -> dict:
 
 def _env(container: dict) -> dict[str, str]:
     return {item["name"]: item["value"] for item in container.get("env", [])}
+
+
+def test_archived_startup_keeps_task_specific_setup_and_rank(tmp_path: Path) -> None:
+    cfg = build_volcano_config_from_request(_build_request(tmp_path))
+    scripts = build_startup_scripts(cfg)
+    paths = {name: f"/code/startup/{name}.sh" for name in scripts}
+    job = build_volcano_job(cfg, namespace="training", startup_scripts=paths)
+    for task in cfg.tasks:
+        script = scripts[task.name]
+        assert f"heterogeneous_preamble.sh {task.rank_base}" in script
+        assert script.index("heterogeneous_preamble.sh") < script.index(task.setup_commands[0])
+        assert task.command[-1] in script
+        args = _container(job, task.name)["args"][0]
+        assert paths[task.name] in args
+        assert task.command[-1] not in args
+        assert task.setup_commands[0] not in args
+
+
+def test_missing_archived_task_startup_fails_instead_of_falling_back(tmp_path: Path) -> None:
+    cfg = build_volcano_config_from_request(_build_request(tmp_path))
+    with pytest.raises(ConfigError, match="missing the startup script"):
+        build_volcano_job(cfg, namespace="training", startup_scripts={"master": "/code/master.sh"})
 
 
 class _BlobPlan:
