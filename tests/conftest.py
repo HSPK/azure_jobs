@@ -11,6 +11,18 @@ from unittest.mock import patch
 import pytest
 
 
+@pytest.fixture
+def volcano_runtime_dir(tmp_path: Path) -> Path:
+    """Materialize the files Kubernetes mounts from the runtime ConfigMap."""
+    from azure_jobs.server.submit.volcano.runtime_scripts import build_scripts_config_map
+
+    directory = tmp_path / "aj-scripts"
+    directory.mkdir()
+    for name, text in build_scripts_config_map("training")["data"].items():
+        (directory / name).write_text(text, encoding="utf-8")
+    return directory
+
+
 @pytest.fixture(autouse=True)
 def _isolate_daemon_runtime(tmp_path_factory, monkeypatch):
     """Never let a test reach the developer's real daemon socket.

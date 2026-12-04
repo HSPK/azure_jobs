@@ -23,6 +23,7 @@ from .config import (
 )
 from .uploaders import pick_uploader
 from .storage import BlobMountPlan, BlobMountError, build_blob_mount_plan
+from .runtime_scripts import ensure_runtime_scripts
 
 
 @dataclass
@@ -244,8 +245,7 @@ def _submit_via_volcano(
             + detail.splitlines()[0],
         )
 
-    # Build the Volcano Job spec, injecting any strategy-specific bash
-    # setup the pod needs (e.g. curl-from-blob).
+    # Strategy-specific setup calls scripts from the shared runtime ConfigMap.
     try:
         job_spec = build_volcano_job(
             cfg,
@@ -268,8 +268,6 @@ def _submit_via_volcano(
             note=f"{type(exc).__name__}: {exc}",
         )
 
-    emit(JobEvent(kind="submit", detail="kubectl create"))
-
     try:
         job_yaml = yaml.dump(job_spec, default_flow_style=False)
     except Exception as exc:
@@ -282,6 +280,19 @@ def _submit_via_volcano(
             error=f"{err}\n{traceback.format_exc()}",
             note=err,
         )
+    try:
+        ensure_runtime_scripts(
+            namespace, cfg.context, timeout=cfg.settings.kubectl_timeouts.apply,
+        )
+    except AJError as exc:
+        log.exception("Failed to prepare Volcano runtime scripts for %s", request.name)
+        detail = f"{type(exc).__name__}: {exc}"
+        emit(JobEvent(kind="error", detail=detail))
+        return JobResult(
+            job_name=request.name, status="failed", error=detail, note=detail,
+        )
+
+    emit(JobEvent(kind="submit", detail="kubectl create"))
     with tempfile.NamedTemporaryFile(
         mode="w", suffix=".yaml", prefix="aj-volcano-", delete=False
     ) as f:

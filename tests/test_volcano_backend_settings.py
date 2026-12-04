@@ -311,8 +311,13 @@ def test_secret_and_job_deadlines_are_used_in_submission() -> None:
     calls = {}
 
     def run(command, **kwargs):
-        calls[command[1]] = kwargs["timeout"]
-        if command[1] == "create":
+        operation = command[1]
+        if operation == "get":
+            operation = "scripts_get"
+        elif operation == "create" and command[3] == "-":
+            operation = "scripts_create"
+        calls[operation] = kwargs["timeout"]
+        if operation == "create":
             return subprocess.CompletedProcess(command, 1, stdout="", stderr="denied")
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
@@ -325,7 +330,10 @@ def test_secret_and_job_deadlines_are_used_in_submission() -> None:
         result = entry.submit_via_volcano(request)
     assert result.status == "failed"
     assert "denied" in result.error
-    assert calls == {"apply": 73, "create": 71, "delete": 79}
+    assert calls == {
+        "apply": 73, "scripts_get": 30, "scripts_create": 30,
+        "create": 71, "delete": 79,
+    }
 
 
 @pytest.mark.parametrize(
@@ -333,19 +341,22 @@ def test_secret_and_job_deadlines_are_used_in_submission() -> None:
     [("", "9.0.0", True), ("2.6.1", "2.6.1", True), ("2.6.1", "2.6.10", False)],
 )
 def test_blobfuse_version_pin_checks_the_installed_binary(
-    pin: str, installed: str, matches: bool,
+    pin: str, installed: str, matches: bool, volcano_runtime_dir: Path,
 ) -> None:
     plan = BlobMountPlan(
         mounts=[BlobMount("data", "account", "container", "/mnt/data", "dummy")],
         settings=_settings(blobfuse={"version": pin}),
     )
     script = "\n".join(plan.setup_lines()).split("if _aj_install_blobfuse2; then")[0]
+    script = script.replace("/mnt/aj-scripts", str(volcano_runtime_dir))
     script += f'\nblobfuse2() {{ echo "blobfuse2 version: {installed}"; }}\n_aj_blobfuse_matches'
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
     assert (result.returncode == 0) is matches
 
 
-def test_blobfuse_config_preserves_custom_temp_and_cache_paths(tmp_path: Path) -> None:
+def test_blobfuse_config_preserves_custom_temp_and_cache_paths(
+    tmp_path: Path, volcano_runtime_dir: Path,
+) -> None:
     temp = tmp_path / "temporary space"
     cache = tmp_path / 'cache "quoted" # directory'
     config = tmp_path / "blobfuse.yaml"
@@ -356,6 +367,7 @@ def test_blobfuse_config_preserves_custom_temp_and_cache_paths(tmp_path: Path) -
         settings=_settings(temp_dir=str(temp), blobfuse={"cache_dir": str(cache)}),
     )
     script = "\n".join(plan.setup_lines()).split("if _aj_install_blobfuse2; then")[0]
+    script = script.replace("/mnt/aj-scripts", str(volcano_runtime_dir))
     script += (
         f"\n_aj_write_config {shlex.quote(str(config))} "
         f'"$_aj_cache_root/data" account container {shlex.quote(str(sas))}'
@@ -366,7 +378,9 @@ def test_blobfuse_config_preserves_custom_temp_and_cache_paths(tmp_path: Path) -
     assert parsed["file_cache"]["path"] == str(cache / "data")
 
 
-def test_blob_bootstrap_uses_custom_remote_temp_root(tmp_path: Path) -> None:
+def test_blob_bootstrap_uses_custom_remote_temp_root(
+    tmp_path: Path, volcano_runtime_dir: Path,
+) -> None:
     assert shutil.which("tar") and shutil.which("sha256sum")
     source = tmp_path / "marker.txt"
     source.write_text("code", encoding="utf-8")
@@ -382,6 +396,7 @@ def test_blob_bootstrap_uses_custom_remote_temp_root(tmp_path: Path) -> None:
         temp_dir=str(temp),
     ))
     script += '\nprintf "\\nlogs=%s\\n" "$AZCOPY_LOG_LOCATION"\n'
+    script = script.replace("/mnt/aj-scripts", str(volcano_runtime_dir))
     result = subprocess.run(
         ["bash", "-c", script],
         env={**os.environ, "TEST_ARCHIVE": str(archive)},

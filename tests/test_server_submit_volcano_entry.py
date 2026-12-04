@@ -15,6 +15,12 @@ from azure_jobs.shared.job.spec import JobSpec
 from azure_jobs.shared.opts.volcano_backend import VolcanoBackendOpts
 
 
+@pytest.fixture(autouse=True)
+def _runtime_scripts_ready():
+    with patch.object(entry, "ensure_runtime_scripts") as ensure:
+        yield ensure
+
+
 class _NamedTempFile:
     def __init__(self, path: Path) -> None:
         self.name = str(path)
@@ -242,7 +248,9 @@ def test_submit_via_volcano_returns_failed_when_yaml_serialisation_raises() -> N
     assert events[-1].kind == "error"
 
 
-def test_submit_via_volcano_success_invokes_kubectl_and_removes_temp_file(tmp_path) -> None:
+def test_submit_via_volcano_success_invokes_kubectl_and_removes_temp_file(
+    tmp_path, _runtime_scripts_ready,
+) -> None:
     uploader = MagicMock()
     uploader.name = "kubectl-exec"
     uploader.prepare.return_value = CodeUploadResult(
@@ -289,6 +297,7 @@ def test_submit_via_volcano_success_invokes_kubectl_and_removes_temp_file(tmp_pa
     assert result.status == "submitted"
     assert result.azure_name == "job-x7k2p"
     assert result.note == "job.batch.volcano.sh/job-x7k2p created"
+    _runtime_scripts_ready.assert_called_once_with("ns-a", "ctx-a", timeout=30)
     assert not temp_yaml.exists()
     assert run.call_args.args[0] == [
         "kubectl",

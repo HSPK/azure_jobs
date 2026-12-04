@@ -24,16 +24,14 @@ import re
 import shlex
 import subprocess
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from azure_jobs.shared.errors import AJError
 from azure_jobs.shared.opts.volcano_backend import VolcanoBackendOpts
+from .runtime_scripts import source_script
 
 if TYPE_CHECKING:
     from azure_jobs.shared.job.spec import StorageMount
-
-_SCRIPTS_DIR = Path(__file__).parent / "scripts"
 
 SECRET_VOLUME_NAME = "aj-blob-secrets"
 SECRET_MOUNT_PATH = "/mnt/aj-blob-secrets"
@@ -109,23 +107,19 @@ class BlobMountPlan:
         """Bash that installs blobfuse2 and mounts every declared container."""
         if not self.mounts:
             return []
-        script = (_SCRIPTS_DIR / "mount_blobfuse.sh").read_text(encoding="utf-8")
-        script = script.replace("{REFRESH_SECONDS}", str(REFRESH_SECONDS))
         version = self.settings.blobfuse.version or BLOBFUSE_VERSION
-        script = script.replace("{BLOBFUSE_VERSION}", version)
-        script = script.replace("{BLOBFUSE_VERSION_RE}", re.escape(version))
-        script = script.replace(
-            "{PIN_VERSION}", "1" if self.settings.blobfuse.version else "0"
-        )
-        script = script.replace("{TEMP_DIR}", shlex.quote(self.settings.temp_dir))
         cache_dir = (
             self.settings.blobfuse.cache_dir
             or f"{self.settings.temp_dir}/aj-blobfuse-cache"
         )
-        script = script.replace("{CACHE_DIR}", shlex.quote(cache_dir))
-        lines = script.splitlines()
-        lines.append("")
-        lines.append("if _aj_install_blobfuse2; then")
+        lines = [
+            source_script(
+                "mount_blobfuse.sh", REFRESH_SECONDS, version,
+                self.settings.temp_dir, cache_dir,
+                int(bool(self.settings.blobfuse.version)), re.escape(version),
+            ),
+            "if _aj_install_blobfuse2; then",
+        ]
         for mount in self.mounts:
             lines.append(
                 "    _aj_blob_mount "
