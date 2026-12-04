@@ -7,7 +7,6 @@ from __future__ import annotations
 import datetime as _dt
 import logging
 import os
-import shlex
 import subprocess
 import tempfile
 import time
@@ -26,7 +25,7 @@ from azure_jobs.server.submit.archive import (
 from azure_jobs.shared.job.spec import JobEvent
 from azure_jobs.shared.utils.format import format_size
 
-from ._scripts import load_script
+from ..runtime_scripts import source_script
 from .base import CodeUploader, CodeUploadResult, EmitFn
 
 if TYPE_CHECKING:
@@ -244,23 +243,19 @@ def _build_pod_setup(
 ) -> list[str]:
     """Render download/bootstrap scripts using the selected remote temp root."""
     bootstrap_retries = max(1, int(retries))
-    install_lines = load_script(
+    install = source_script(
         "install_azcopy.sh",
-        RETRIES=bootstrap_retries,
-        TEMP_DIR=shlex.quote(temp_dir),
+        bootstrap_retries,
+        temp_dir,
     )
-    download_lines = load_script(
+    download = source_script(
         "blob_download.sh",
-        EXTRACT_DIR_SHELL=shlex.quote(extract_dir),
-        TEMP_DIR=shlex.quote(temp_dir),
-        URL_WITH_SAS=f"{blob_url}?{sas}",
-        EXPECTED_SHA256=expected_sha256,
+        extract_dir,
+        temp_dir,
+        f"{blob_url}?{sas}",
+        expected_sha256,
     )
-    return [
-        *install_lines,
-        "",
-        *download_lines,
-    ]
+    return [install, "", download]
 
 class BlobUploader(CodeUploader):
     """tar.gz → Azure Blob (SAS) → pod fetches via azcopy."""

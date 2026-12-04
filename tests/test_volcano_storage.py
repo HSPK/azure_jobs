@@ -9,6 +9,7 @@ import pytest
 
 from azure_jobs.server.submit.volcano import VolcanoOpts, build_volcano_job
 from azure_jobs.server.submit.volcano.config import build_volcano_config_from_request
+from azure_jobs.server.submit.volcano.runtime_scripts import build_scripts_config_map
 from azure_jobs.server.submit.volcano.storage import (
     BlobMountError,
     build_blob_mount_plan,
@@ -189,17 +190,17 @@ class TestMountFailureIsFatal:
         assert "    exit 1" in tail
 
     def test_mount_is_verified_after_blobfuse2_returns(self, storage):
-        script = "\n".join(_plan(storage).setup_lines())
+        script = build_scripts_config_map("ns")["data"]["mount_blobfuse.sh"]
         assert "mount did not appear" in script
 
     def test_liveness_check_survives_a_missing_mountpoint_binary(self, storage):
         """`mountpoint` exits 127 when absent, which must not read as unmounted."""
-        script = "\n".join(_plan(storage).setup_lines())
+        script = build_scripts_config_map("ns")["data"]["mount_blobfuse.sh"]
         assert "/proc/mounts" in script
         assert "mountpoint -q \"$_aj_dir\" 2>/dev/null || exit 0" not in script
 
     def test_blobfuse_logs_somewhere_a_container_can_read(self, storage):
-        script = "\n".join(_plan(storage).setup_lines())
+        script = build_scripts_config_map("ns")["data"]["mount_blobfuse.sh"]
         assert "type: syslog" not in script
 
 

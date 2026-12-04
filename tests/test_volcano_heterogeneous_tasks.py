@@ -14,7 +14,7 @@ from click.testing import CliRunner
 
 from azure_jobs.client.cli import main
 from azure_jobs.server.resources import _spec_from_payload
-from azure_jobs.server.submit.volcano._scripts import load_script
+from azure_jobs.server.submit.volcano.runtime_scripts import source_script
 from azure_jobs.server.submit.volcano.config import (
     build_volcano_config_from_request,
     build_volcano_job,
@@ -434,10 +434,10 @@ def test_manifest_expands_independent_pod_specs(tmp_path: Path) -> None:
     assert "python coordinator.py" in master["args"][0]
     assert "python train.py" in a100["args"][0]
     assert "python h100_train.py" in h100["args"][0]
-    assert "AJ_NODE_RANK=$((0 + AJ_TASK_INDEX))" in master["args"][0]
-    assert "AJ_NODE_RANK=$((1 + AJ_TASK_INDEX))" in a100["args"][0]
-    assert "AJ_NODE_RANK=$((3 + AJ_TASK_INDEX))" in h100["args"][0]
-    assert a100["args"][0].index("AJ_NODE_RANK=") < a100["args"][0].index(
+    assert "heterogeneous_preamble.sh 0" in master["args"][0]
+    assert "heterogeneous_preamble.sh 1" in a100["args"][0]
+    assert "heterogeneous_preamble.sh 3" in h100["args"][0]
+    assert a100["args"][0].index("heterogeneous_preamble.sh") < a100["args"][0].index(
         "python -m pip install -e ."
     )
     assert _env(a100)["AJ_TASK_NAME"] == "a100-worker"
@@ -463,8 +463,11 @@ def test_task_security_context_merges_with_blob_privilege(
     assert master["securityContext"] == {"privileged": True}
 
 
-def test_heterogeneous_preamble_uses_task_index_and_preserves_user_rank() -> None:
-    script = "\n".join(load_script("heterogeneous_preamble.sh", RANK_BASE=3))
+def test_heterogeneous_preamble_uses_task_index_and_preserves_user_rank(
+    volcano_runtime_dir: Path,
+) -> None:
+    script = source_script("heterogeneous_preamble.sh", 3)
+    script = script.replace("/mnt/aj-scripts", str(volcano_runtime_dir))
     script += (
         "\nprintf '%s|%s|%s|%s|%s' "
         '"$AJ_TASK_INDEX" "$AJ_NODE_RANK" "$NODE_RANK" "$RANK" "$MASTER_ADDR"'

@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # mount_blobfuse.sh — install blobfuse2 and mount Azure Blob containers.
 #
-# Injected into the Volcano pod's container script by
-# azure_jobs.backend.volcano.storage. Images range from a bare distro to a
+# Sourced from the shared runtime ConfigMap. Images range from a bare distro to a
 # vendor CUDA image, so nothing is assumed beyond a POSIX shell: the download
 # helper tries every common client, and the installer covers dpkg, rpm and
 # direct extraction when no package manager exists.
@@ -13,16 +12,17 @@
 # pick up a replacement without restarting: the mount loop re-reads the file and
 # rewrites the blobfuse2 config, which blobfuse2 reloads in place.
 #
-# Placeholders (rendered by storage.py):
-#   {REFRESH_SECONDS} — seconds between credential re-reads; 0 disables.
-#   {BLOBFUSE_VERSION} — blobfuse2 release to install.
-#   {TEMP_DIR}, {CACHE_DIR} — shell-quoted temporary and cache directories.
-#   {PIN_VERSION}, {BLOBFUSE_VERSION_RE} — optional exact-version check.
+# Arguments: refresh seconds, version, temp directory, cache directory,
+# require exact version (0/1), and the version escaped for grep -E.
 
 _aj_log() { echo "[aj-blob] $*"; }
 _aj_warn() { echo "[aj-blob] $*" >&2; }
-_aj_temp_dir={TEMP_DIR}
-_aj_cache_root={CACHE_DIR}
+_aj_refresh_seconds="$1"
+_aj_blobfuse_version="$2"
+_aj_temp_dir="$3"
+_aj_cache_root="$4"
+_aj_pin_version="$5"
+_aj_blobfuse_version_re="$6"
 
 # Download to $2 from $1 using whichever client the image happens to ship.
 _aj_fetch() {
@@ -84,33 +84,33 @@ _aj_blobfuse_asset() {
     case "$_aj_id" in
         ubuntu)
             case "$_aj_ver" in
-                18.04) echo "blobfuse2-{BLOBFUSE_VERSION}-Ubuntu-18.04.${_aj_arch}.deb" ;;
-                20.04) echo "blobfuse2-{BLOBFUSE_VERSION}-Ubuntu-20.04.${_aj_arch}.deb" ;;
+                18.04) echo "blobfuse2-${_aj_blobfuse_version}-Ubuntu-18.04.${_aj_arch}.deb" ;;
+                20.04) echo "blobfuse2-${_aj_blobfuse_version}-Ubuntu-20.04.${_aj_arch}.deb" ;;
                 # 24.04 and newer ship libfuse3 too, so the 22.04 build applies.
-                *) echo "blobfuse2-{BLOBFUSE_VERSION}-Ubuntu-22.04.${_aj_arch}.deb" ;;
+                *) echo "blobfuse2-${_aj_blobfuse_version}-Ubuntu-22.04.${_aj_arch}.deb" ;;
             esac
             ;;
         debian)
             case "$_aj_major" in
-                9 | 10 | 11 | 12) echo "blobfuse2-{BLOBFUSE_VERSION}-Debian-${_aj_major}.0.${_aj_arch}.deb" ;;
-                *) echo "blobfuse2-{BLOBFUSE_VERSION}-Debian-13.0.${_aj_arch}.deb" ;;
+                9 | 10 | 11 | 12) echo "blobfuse2-${_aj_blobfuse_version}-Debian-${_aj_major}.0.${_aj_arch}.deb" ;;
+                *) echo "blobfuse2-${_aj_blobfuse_version}-Debian-13.0.${_aj_arch}.deb" ;;
             esac
             ;;
         rhel | centos | rocky | almalinux | ol | oracle | fedora | amzn)
             case "$_aj_major" in
-                7) echo "blobfuse2-{BLOBFUSE_VERSION}-RHEL-7.8.${_aj_arch}.rpm" ;;
-                8) echo "blobfuse2-{BLOBFUSE_VERSION}-RHEL-8.6.${_aj_arch}.rpm" ;;
-                *) echo "blobfuse2-{BLOBFUSE_VERSION}-RHEL-9.0.${_aj_arch}.rpm" ;;
+                7) echo "blobfuse2-${_aj_blobfuse_version}-RHEL-7.8.${_aj_arch}.rpm" ;;
+                8) echo "blobfuse2-${_aj_blobfuse_version}-RHEL-8.6.${_aj_arch}.rpm" ;;
+                *) echo "blobfuse2-${_aj_blobfuse_version}-RHEL-9.0.${_aj_arch}.rpm" ;;
             esac
             ;;
         sles | sled | opensuse* | suse)
-            echo "blobfuse2-{BLOBFUSE_VERSION}-SUSE-15Gen2.${_aj_arch}.rpm"
+            echo "blobfuse2-${_aj_blobfuse_version}-SUSE-15Gen2.${_aj_arch}.rpm"
             ;;
         *)
             case "$_aj_like" in
-                *debian* | *ubuntu*) echo "blobfuse2-{BLOBFUSE_VERSION}-Debian-12.0.${_aj_arch}.deb" ;;
-                *rhel* | *fedora* | *centos*) echo "blobfuse2-{BLOBFUSE_VERSION}-RHEL-9.0.${_aj_arch}.rpm" ;;
-                *suse*) echo "blobfuse2-{BLOBFUSE_VERSION}-SUSE-15Gen2.${_aj_arch}.rpm" ;;
+                *debian* | *ubuntu*) echo "blobfuse2-${_aj_blobfuse_version}-Debian-12.0.${_aj_arch}.deb" ;;
+                *rhel* | *fedora* | *centos*) echo "blobfuse2-${_aj_blobfuse_version}-RHEL-9.0.${_aj_arch}.rpm" ;;
+                *suse*) echo "blobfuse2-${_aj_blobfuse_version}-SUSE-15Gen2.${_aj_arch}.rpm" ;;
                 *) return 1 ;;
             esac
             ;;
@@ -218,9 +218,9 @@ AJ_PY
 
 _aj_blobfuse_matches() {
     command -v blobfuse2 >/dev/null 2>&1 || return 1
-    [ "{PIN_VERSION}" -eq 0 ] && return 0
+    [ "$_aj_pin_version" -eq 0 ] && return 0
     blobfuse2 --version 2>/dev/null |
-        grep -Eq '(^|[[:space:]]){BLOBFUSE_VERSION_RE}([[:space:]]|$)'
+        grep -Eq "(^|[[:space:]])${_aj_blobfuse_version_re}([[:space:]]|$)"
 }
 
 _aj_install_blobfuse2() {
@@ -231,11 +231,11 @@ _aj_install_blobfuse2() {
         _aj_warn "unsupported distribution or architecture for blobfuse2"
         return 1
     }
-    _aj_log "installing blobfuse2 {BLOBFUSE_VERSION} ($_aj_asset)"
+    _aj_log "installing blobfuse2 $_aj_blobfuse_version ($_aj_asset)"
     _aj_install_prereqs
 
     _aj_pkg="$_aj_temp_dir/${_aj_asset}"
-    _aj_url="https://github.com/Azure/azure-storage-fuse/releases/download/blobfuse2-{BLOBFUSE_VERSION}/${_aj_asset}"
+    _aj_url="https://github.com/Azure/azure-storage-fuse/releases/download/blobfuse2-${_aj_blobfuse_version}/${_aj_asset}"
     _aj_fetch "$_aj_url" "$_aj_pkg" || return 1
 
     case "$_aj_pkg" in
@@ -377,12 +377,12 @@ _aj_blob_mount() {
     fi
     _aj_log "mounted $_aj_account/$_aj_container at $_aj_dir"
 
-    if [ "{REFRESH_SECONDS}" -gt 0 ] 2>/dev/null; then
+    if [ "$_aj_refresh_seconds" -gt 0 ] 2>/dev/null; then
         # Rewriting the config is enough: blobfuse2 watches the file and applies
         # a replaced SAS to the live mount, so the run survives token rotation.
         (
             while true; do
-                sleep {REFRESH_SECONDS}
+                sleep "$_aj_refresh_seconds"
                 _aj_is_mounted "$_aj_dir" || exit 0
                 _aj_write_config "$_aj_cfg" "$_aj_cache" "$_aj_account" \
                     "$_aj_container" "$_aj_sas_file" || true

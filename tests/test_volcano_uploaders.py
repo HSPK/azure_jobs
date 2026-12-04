@@ -21,7 +21,10 @@ from azure_jobs.server.submit.volcano import (
 from azure_jobs.server.submit.volcano.config import VolcanoConfig
 from azure_jobs.server.submit.volcano.entry import submit_via_volcano
 from azure_jobs.server.submit.volcano.uploaders import blob as blob_mod
-from azure_jobs.server.submit.volcano.uploaders._scripts import load_script
+from azure_jobs.server.submit.volcano.runtime_scripts import (
+    build_scripts_config_map,
+    source_script,
+)
 from azure_jobs.shared.errors import ConfigError
 from azure_jobs.shared.job.spec import (
     JobResult,
@@ -329,17 +332,15 @@ class TestBlobUploader:
         ]
         assert put_url.endswith(f".tgz?{upload_sas}")
 
-        # pod setup must reference the SAS-laden URL, force-install azcopy,
-        # and use azcopy for the download (not raw curl).
+        # Per-job inputs stay in the Job; public implementation stays in ConfigMap.
         lines = "\n".join(r.pod_setup_lines)
         assert download_sas in lines
         assert upload_sas not in lines
-        assert "azcopy copy" in lines
-        assert "sha256sum" in lines
+        assert "blob_download.sh" in lines
         assert archive_hash in lines
         # azcopy bootstrap is wired to the configured retry count
-        assert "seq 1 7" in lines
-        assert "downloadazcopy-v10-linux" in lines
+        assert "install_azcopy.sh 7 /tmp" in lines
+        assert "downloadazcopy-v10-linux" not in lines
         assert r.code_path == f"/tmp/aj-code/{archive_hash}"
         # extract_dir is referenced in tar xzf
         assert r.code_path in lines
@@ -439,6 +440,8 @@ class TestSubmitViaVolcanoStrategyDispatch:
             "azure_jobs.server.submit.volcano.entry.pick_uploader",
             return_value=fake_uploader,
         ), patch(
+            "azure_jobs.server.submit.volcano.entry.ensure_runtime_scripts",
+        ), patch(
             "azure_jobs.server.submit.volcano.entry.subprocess.run"
         ) as m_run:
             m_run.return_value = subprocess.CompletedProcess(
@@ -499,19 +502,18 @@ class TestResolveNamespace:
             assert resolve_namespace(cfg) == "default"
 
 
-class TestScriptLoader:
-    """Tiny loader for bash snippets under uploaders/scripts/."""
+class TestMountedUploaderScripts:
+    """Run the same script files mounted by Kubernetes."""
 
     def test_install_azcopy_round_trip(self):
-        lines = load_script("install_azcopy.sh", RETRIES=7)
-        text = "\n".join(lines)
-        assert "seq 1 7" in text
+        text = build_scripts_config_map("ns")["data"]["install_azcopy.sh"]
+        assert 'seq 1 "$_aj_bootstrap_retries"' in text
         assert "downloadazcopy-v10-linux" in text
         assert "{RETRIES}" not in text
         assert "exit 0" not in text
 
     def test_preinstalled_azcopy_does_not_exit_the_combined_script(
-        self, tmp_path: Path
+        self, tmp_path: Path, volcano_runtime_dir: Path,
     ):
         bin_dir = tmp_path / "bin"
         bin_dir.mkdir()
@@ -519,7 +521,8 @@ class TestScriptLoader:
         azcopy.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
         azcopy.chmod(0o755)
         marker = tmp_path / "continued"
-        script = "\n".join(load_script("install_azcopy.sh", RETRIES=1))
+        script = source_script("install_azcopy.sh", 1, str(tmp_path))
+        script = script.replace("/mnt/aj-scripts", str(volcano_runtime_dir))
         result = subprocess.run(
             [
                 "bash",
@@ -534,27 +537,18 @@ class TestScriptLoader:
         assert marker.read_text(encoding="utf-8") == "continued"
 
     def test_blob_download_round_trip(self):
-        lines = load_script(
-            "blob_download.sh",
-            EXTRACT_DIR_SHELL="/tmp/aj-code/jx",
-            TEMP_DIR="/tmp",
-            URL_WITH_SAS="https://sa.blob.core.windows.net/c/x.tgz?sv=…&sig=…",
-            EXPECTED_SHA256="abc123",
-        )
-        text = "\n".join(lines)
+        text = build_scripts_config_map("ns")["data"]["blob_download.sh"]
         assert "azcopy copy" in text
-        assert "/tmp/aj-code/jx" in text
-        assert "sv=" in text and "sig=" in text
-        assert "abc123" in text
+        assert '_aj_url_with_sas="$3"' in text
+        assert '_aj_expected_sha256="$4"' in text
         assert "SHA-256 mismatch" in text
         assert "{EXTRACT_DIR}" not in text
         assert "{URL_WITH_SAS}" not in text
         assert "{EXPECTED_SHA256}" not in text
 
     def test_bash_constructs_are_left_alone(self):
-        """Bash's ${var}/$(cmd)/{ … } must survive the {KEY} replacement."""
-        lines = load_script("install_azcopy.sh", RETRIES=1)
-        text = "\n".join(lines)
+        """Mounting scripts must preserve their Bash constructs."""
+        text = build_scripts_config_map("ns")["data"]["install_azcopy.sh"]
         assert "$(uname -m)" in text
         assert "$(mktemp" in text
         # bash command grouping `{ ... }` (with spaces) is not a {KEY} match

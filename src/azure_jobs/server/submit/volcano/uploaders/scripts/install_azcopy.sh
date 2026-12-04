@@ -1,17 +1,15 @@
 #!/usr/bin/env bash
 # install_azcopy.sh — idempotently install azcopy v10 into the pod's PATH.
 #
-# Loaded at submit time and injected into the Volcano pod's bash preamble
-# by azure_jobs.backend.volcano.uploaders.blob:_build_pod_setup. Keep the
+# Sourced from the shared runtime ConfigMap. Keep the
 # script self-contained, dependency-free (curl OR wget), and re-entrant
 # (no-op when azcopy is already on PATH).
 #
-# Placeholders (rendered by uploaders/_scripts.py::load_script):
-#   {RETRIES}  — int, number of download attempts for the azcopy archive.
-#   {TEMP_DIR} — shell-quoted remote temporary directory.
+# Arguments: download attempts and remote temporary directory.
 
 set -eo pipefail
-_aj_temp_dir={TEMP_DIR}
+_aj_bootstrap_retries="$1"
+_aj_temp_dir="$2"
 mkdir -p "$_aj_temp_dir"
 
 if ! command -v tar >/dev/null 2>&1 ||
@@ -67,7 +65,7 @@ esac
 
 _aj_az_tgz="$(mktemp "$_aj_temp_dir/azcopy-XXXXXX.tgz")"
 _aj_ok=0
-for _aj_i in $(seq 1 {RETRIES}); do
+for _aj_i in $(seq 1 "$_aj_bootstrap_retries"); do
     if command -v curl >/dev/null 2>&1; then
         if curl -fSL --retry 5 --retry-delay 3 -o "$_aj_az_tgz" "$_aj_url"; then
             _aj_ok=1

@@ -294,6 +294,20 @@ Kubernetes Secret. Storage pods are privileged for `/dev/fuse`.
 
 ## Code, ignores, and setup
 
+Volcano's public startup scripts (Blobfuse, azcopy/code download, and distributed
+rank setup) are stored in a shared, immutable ConfigMap named
+`aj-scripts-<version>-<content-hash>` in the target namespace and mounted read-only
+at `/mnt/aj-scripts`. AJ reuses matching ConfigMaps and creates missing ones
+before creating the Job; the submitting identity needs ConfigMap `get` and
+`create` permissions. The `kubectl_timeouts.apply` deadline also covers these
+operations. ConfigMaps are retained for reuse, not deleted with individual Jobs.
+Their contents contain no per-job parameters or credentials.
+
+Job arguments contain short calls to those files rather than the public script
+bodies. The configured Shell, user `setup`, and job commands remain in the Job;
+this is not a guarantee of WAF acceptance, and creating the ConfigMap still
+sends script contents through the Kubernetes API.
+
 Volcano runs copied code under `/mnt/aj-workdir` on a per-Pod, disk-backed
 `emptyDir` with no aj-imposed size limit. It shares the node's available local
 storage; cluster policies, container ephemeral-storage limits, and node disk
@@ -313,8 +327,9 @@ config:
 
 Copied code runs in `/workspace/<job-code-name>/wd`, exported as `AJ_WORKDIR`.
 The path must be absolute, non-root, and must not overlap shm, scratch, PVC,
-Blob Secret, code staging, or storage mounts. Heterogeneous Tasks inherit this
-setting and can override it with their own `container_args.workdir_mount_path`.
+Blob Secret, runtime scripts, code staging, or storage mounts. Heterogeneous
+Tasks inherit this setting and can override it with their own
+`container_args.workdir_mount_path`.
 Changing the mount path does not select a different host disk or make data
 persistent.
 

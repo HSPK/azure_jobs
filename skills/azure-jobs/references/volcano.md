@@ -455,6 +455,14 @@ Never delete by broad selector or remove a namespace/queue as cleanup.
 
 ## Storage/blobfuse security
 
+Public runtime scripts are mounted read-only at `/mnt/aj-scripts` from an
+immutable, namespace-local `aj-scripts-<version>-<content-hash>` ConfigMap.
+Submitting requires ConfigMap `get`/`create` permissions; matching ConfigMaps
+are reused and retained across Jobs. The `kubectl_timeouts.apply` deadline
+also covers ConfigMap setup. Job parameters and credentials are not stored in
+this shared ConfigMap. Shell entrypoints, user setup, and job commands remain
+in the Job, so WAF policy can still block a Job or the initial ConfigMap upload.
+
 `config.storage` uses blobfuse2 inside the container:
 
 - daemon mints short-lived SAS values;

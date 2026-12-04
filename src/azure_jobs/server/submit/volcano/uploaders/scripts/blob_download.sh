@@ -1,21 +1,18 @@
 #!/usr/bin/env bash
 # blob_download.sh — fetch the code tarball from Azure Blob and
 # extract it into the pod-side code directory. Assumes azcopy is already
-# on PATH (see install_azcopy.sh, which the uploader injects first).
+# on PATH (see install_azcopy.sh, which is sourced first).
 #
-# Placeholders (rendered by uploaders/_scripts.py::load_script):
-#   {EXTRACT_DIR_SHELL} — shell-quoted path where code is unpacked.
-#   {TEMP_DIR} — shell-quoted remote temporary directory.
-#   {URL_WITH_SAS} — HTTPS URL including the read-only SAS.
-#   {EXPECTED_SHA256} — daemon-computed SHA-256 for integrity verification.
+# Arguments: extraction directory, temporary directory, read-only download URL,
+# and the expected archive SHA-256. Credentials never enter the ConfigMap.
 
 set -eo pipefail
 
 echo "[aj] preparing code from Azure Blob…"
-_aj_code_dir={EXTRACT_DIR_SHELL}
-_aj_temp_dir={TEMP_DIR}
-_aj_url_with_sas='{URL_WITH_SAS}'
-_aj_expected_sha256='{EXPECTED_SHA256}'
+_aj_code_dir="$1"
+_aj_temp_dir="$2"
+_aj_url_with_sas="$3"
+_aj_expected_sha256="$4"
 
 mkdir -p "$_aj_code_dir" "$_aj_temp_dir"
 _aj_tgz="$(mktemp "$_aj_temp_dir/aj-code-XXXXXX.tgz")"

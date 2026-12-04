@@ -8,7 +8,7 @@ import os
 import shlex
 import subprocess
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from typing import Any
 
 from azure_jobs.shared.errors import ConfigError
@@ -21,17 +21,13 @@ from azure_jobs.shared.opts.volcano_runtime import (
 )
 from azure_jobs.shared.opts.volcano_backend import VolcanoBackendOpts
 from . import constants as C
-from ._scripts import load_script
+from . import runtime_scripts
 from .storage import BlobMountPlan
 
 log = logging.getLogger(__name__)
 
-_DISTRIBUTED_PREAMBLE = Path(__file__).parent / "distributed_preamble.sh"
-
 def _load_distributed_preamble(nodes: int) -> list[str]:
-    text = _DISTRIBUTED_PREAMBLE.read_text()
-    text = text.replace("{WORLD_SIZE_DEFAULT}", str(nodes))
-    return text.splitlines()
+    return [runtime_scripts.source_script("distributed_preamble.sh", nodes)]
 
 def _kubectl_namespace(
     context: str = "", *, timeout: float = C.KUBECTL_NAMESPACE_TIMEOUT
@@ -363,8 +359,8 @@ def build_volcano_job(
       config view`` call when the caller already resolved it for the
       upload pod). Defaults to :func:`resolve_namespace(cfg)`.
     * ``code_setup_lines`` — bash lines injected at the very top of the
-      container script. Used by the blob uploader to ``curl`` the tarball
-      and extract it before user setup runs.
+      container script. The blob uploader sources mounted scripts to download
+      and extract the tarball before user setup runs.
     * ``code_path`` — absolute path inside the pod where the code tree
       will live (used by the ``cp -a $code_path/. $AJ_WORKDIR/`` step).
       Defaults to the PVC-mount layout for backwards compatibility.
@@ -372,6 +368,7 @@ def build_volcano_job(
     job_name = sanitize_dns1035(cfg.name, max_length=C.JOB_NAME_MAX_LEN)
     app_label = job_name
     settings = cfg.settings
+    scripts_config_map = runtime_scripts.build_scripts_config_map("")["metadata"]["name"]
     scheduling = settings.scheduling
     min_available = scheduling.min_available
     if min_available is None:
@@ -429,6 +426,11 @@ def build_volcano_job(
         )
         scratch_size = task.scratch_size if task else cfg.scratch_size
 
+        _validate_mount_conflicts(
+            cfg, blob_plan, code_path, runtime_scripts.MOUNT_PATH,
+            field_name="runtime scripts mount",
+            other_mount_paths=(workdir_mount_path, scratch_mount_path),
+        )
         if scratch_mount_path:
             _validate_mount_conflicts(
                 cfg,
@@ -459,10 +461,9 @@ def build_volcano_job(
                 ]
             )
         if task is not None:
-            script_lines.extend(
-                load_script(
-                    "heterogeneous_preamble.sh",
-                    RANK_BASE=task.rank_base,
+            script_lines.append(
+                runtime_scripts.source_script(
+                    "heterogeneous_preamble.sh", task.rank_base,
                 )
             )
             script_lines.extend(setup_commands)
@@ -521,6 +522,10 @@ def build_volcano_job(
             shm_volume_spec["sizeLimit"] = shm_size
         volumes: list[dict[str, Any]] = [
             {
+                "name": runtime_scripts.VOLUME_NAME,
+                "configMap": {"name": scripts_config_map, "defaultMode": 0o444},
+            },
+            {
                 "name": C.SHM_VOLUME_NAME,
                 "emptyDir": shm_volume_spec,
             },
@@ -530,6 +535,11 @@ def build_volcano_job(
             },
         ]
         volume_mounts: list[dict[str, Any]] = [
+            {
+                "name": runtime_scripts.VOLUME_NAME,
+                "mountPath": runtime_scripts.MOUNT_PATH,
+                "readOnly": True,
+            },
             {"name": C.SHM_VOLUME_NAME, "mountPath": C.SHM_MOUNT_PATH},
             {
                 "name": C.WORKDIR_VOLUME_NAME,

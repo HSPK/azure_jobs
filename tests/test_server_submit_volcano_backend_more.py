@@ -467,7 +467,9 @@ def test_workdir_uses_node_storage_without_an_implicit_limit(
             assert "ephemeral-storage" not in resources
 
 
-def test_workdir_script_copies_code_and_changes_directory(tmp_path: Path) -> None:
+def test_workdir_script_copies_code_and_changes_directory(
+    tmp_path: Path, volcano_runtime_dir: Path,
+) -> None:
     source = tmp_path / "source"
     source.mkdir()
     (source / "marker.txt").write_text("code", encoding="utf-8")
@@ -489,7 +491,7 @@ def test_workdir_script_copies_code_and_changes_directory(tmp_path: Path) -> Non
     container = job["spec"]["tasks"][0]["template"]["spec"]["containers"][0]
 
     result = subprocess.run(
-        ["bash", "-c", container["args"][0]],
+        ["bash", "-c", container["args"][0].replace("/mnt/aj-scripts", str(volcano_runtime_dir))],
         cwd=tmp_path,
         capture_output=True,
         text=True,
@@ -813,32 +815,13 @@ def test_put_blob_retries_server_errors_before_failing(tmp_path: Path) -> None:
 
 
 def test_build_pod_setup_clamps_retry_floor() -> None:
-    calls = []
-
-    def _load(name: str, **subs: object) -> list[str]:
-        calls.append((name, subs))
-        return [f"{name}:{subs}"]
-
-    with patch.object(blob_mod, "load_script", side_effect=_load):
-        lines = blob_mod._build_pod_setup(
-            "https://blob/x.tgz",
-            "sig=abc",
-            "/work",
-            0,
-            "abc123",
-        )
-
-    assert calls[0] == (
-        "install_azcopy.sh", {"RETRIES": 1, "TEMP_DIR": "/tmp"}
+    lines = blob_mod._build_pod_setup(
+        "https://blob/x.tgz", "sig=abc", "/work", 0, "abc123",
     )
-    assert calls[1] == (
-        "blob_download.sh",
-        {
-            "EXTRACT_DIR_SHELL": "/work",
-            "TEMP_DIR": "/tmp",
-            "URL_WITH_SAS": "https://blob/x.tgz?sig=abc",
-            "EXPECTED_SHA256": "abc123",
-        },
+    assert lines[0] == ". /mnt/aj-scripts/install_azcopy.sh 1 /tmp"
+    assert lines[2] == (
+        ". /mnt/aj-scripts/blob_download.sh /work /tmp "
+        "'https://blob/x.tgz?sig=abc' abc123"
     )
     assert lines[1] == ""
 
