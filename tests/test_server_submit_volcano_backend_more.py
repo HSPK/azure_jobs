@@ -92,7 +92,7 @@ def _request(**overrides) -> JobSpec:
             queue="",
             context="ctx-a",
             gpus_per_node=None,
-            cpus_per_node=0,
+            cpus_per_node=None,
             memory="",
             rdma=None,
             priority_class="high-priority",
@@ -168,7 +168,9 @@ def test_build_volcano_config_maps_container_defaults_and_storage(monkeypatch) -
 def test_volcano_opts_parse_nested_runtime_container_args() -> None:
     template = Template.from_dict(
         {
-            "target": {"service": "volcano"},
+            "target": {
+                "service": "volcano", "cpus_per_node": 4, "memory": "8Gi",
+            },
             "jobs": [
                 {
                     "submit_args": {
@@ -274,6 +276,8 @@ def test_nested_runtime_options_survive_wire_reconstruction() -> None:
         name="nested",
         service="volcano",
         backend_spec=VolcanoOpts(
+            cpus_per_node=4,
+            memory="8Gi",
             workdir_mount_path="/workspace",
             capabilities=["SYS_ADMIN"],
             scratch_mount_path="/var/lib/containers",
@@ -292,7 +296,9 @@ def test_nested_runtime_options_survive_wire_reconstruction() -> None:
 def test_scratch_size_accepts_positive_kubernetes_exponent_quantity() -> None:
     template = Template.from_dict(
         {
-            "target": {"service": "volcano"},
+            "target": {
+                "service": "volcano", "cpus_per_node": 4, "memory": "8Gi",
+            },
             "jobs": [
                 {
                     "submit_args": {
@@ -312,6 +318,8 @@ def test_scratch_size_accepts_positive_kubernetes_exponent_quantity() -> None:
 def test_wire_loader_validates_legacy_container_args() -> None:
     payload = JobSpec(name="nested", service="volcano").to_dict()
     payload["backend_spec"] = {
+        "cpus_per_node": 4,
+        "memory": "8Gi",
         "container_args": {
             "capabilities": ["cap_sys_admin"],
             "scratch_mount_path": "/var/lib/containers",
@@ -429,6 +437,9 @@ def test_workdir_uses_node_storage_without_an_implicit_limit(
 ) -> None:
     cfg = VolcanoConfig(
         name="workdir-test",
+        gpus_per_node=0,
+        cpus_per_node=4,
+        memory="8Gi",
         image="image",
         nodes=nodes,
         workdir_mount_path=configured_path,
@@ -463,6 +474,9 @@ def test_workdir_script_copies_code_and_changes_directory(tmp_path: Path) -> Non
     workdir = tmp_path / "working volume"
     cfg = VolcanoConfig(
         name="workdir-test",
+        gpus_per_node=0,
+        cpus_per_node=4,
+        memory="8Gi",
         image="image",
         workdir_mount_path=str(workdir),
         command=[
@@ -491,7 +505,10 @@ def test_workdir_script_copies_code_and_changes_directory(tmp_path: Path) -> Non
     [{}, {"submitter": "test-user", "app": "custom-app", "role": "custom-role"}],
 )
 def test_target_labels_reach_all_pod_templates(nodes, labels) -> None:
-    cfg = VolcanoConfig(name="label-test", image="image", nodes=nodes, labels=labels)
+    cfg = VolcanoConfig(
+        name="label-test", image="image", nodes=nodes, labels=labels,
+        gpus_per_node=0, cpus_per_node=4, memory="8Gi",
+    )
     job = build_volcano_job(cfg, namespace="training")
 
     assert job["metadata"]["labels"] == {**labels, "app": "label-test"}
@@ -517,6 +534,9 @@ def test_target_labels_reach_all_pod_templates(nodes, labels) -> None:
 def test_nested_runtime_without_blob_adds_capabilities_only() -> None:
     cfg = VolcanoConfig(
         name="nested",
+        gpus_per_node=0,
+        cpus_per_node=4,
+        memory="8Gi",
         image="image",
         command=["podman info"],
         capabilities=["SYS_ADMIN", "NET_ADMIN"],
@@ -557,6 +577,9 @@ def test_runtime_mount_rejects_builtin_pvc_storage_and_blob_overlaps(
 ) -> None:
     cfg = VolcanoConfig(
         name="nested",
+        gpus_per_node=0,
+        cpus_per_node=4,
+        memory="8Gi",
         image="image",
         **{mount_option: scratch_path},
         pvc_mount_dir="/mnt/pvc",
@@ -581,6 +604,9 @@ def test_runtime_mount_rejects_builtin_pvc_storage_and_blob_overlaps(
 def test_scratch_conflicts_use_the_configured_workdir_path() -> None:
     cfg = VolcanoConfig(
         name="custom-workdir",
+        gpus_per_node=0,
+        cpus_per_node=4,
+        memory="8Gi",
         image="image",
         workdir_mount_path="/workspace",
         scratch_mount_path="/workspace/cache",
@@ -600,6 +626,9 @@ def test_scratch_conflicts_use_the_configured_workdir_path() -> None:
 def test_scratch_mount_rejects_resolved_blob_default_destination() -> None:
     cfg = VolcanoConfig(
         name="nested",
+        gpus_per_node=0,
+        cpus_per_node=4,
+        memory="8Gi",
         image="image",
         scratch_mount_path="/mnt/data",
     )

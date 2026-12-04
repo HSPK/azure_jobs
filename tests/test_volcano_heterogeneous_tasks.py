@@ -218,13 +218,16 @@ def test_backend_controls_apply_to_each_heterogeneous_task(tmp_path: Path) -> No
         "runtime": {"shell": ["/usr/bin/bash", "-c"], "restart_policy": "OnFailure"},
         "rdma": {"resource_name": "example.com/rdma", "resource_count": 2},
         "image_pull_secrets": ["private-registry"],
+        "annotations": {"example.com/owner": "training"},
     })
     rebuilt = _spec_from_payload(request.to_dict())
     job = build_volcano_job(
         build_volcano_config_from_request(rebuilt), namespace="training"
     )
     assert job["spec"]["minAvailable"] == 1
+    assert job["metadata"]["annotations"] == {"example.com/owner": "training"}
     for task in job["spec"]["tasks"]:
+        assert "annotations" not in task["template"]["metadata"]
         pod = task["template"]["spec"]
         container = pod["containers"][0]
         assert pod["imagePullSecrets"] == [{"name": "private-registry"}]
@@ -271,13 +274,17 @@ def test_workdir_inherits_and_can_be_overridden_per_task(tmp_path: Path) -> None
 def test_task_optional_sections_and_absent_topology_defaults() -> None:
     homogeneous = Template.from_dict(
         {
-            "target": {"service": "volcano"},
+            "target": {
+                "service": "volcano", "cpus_per_node": 4, "memory": "8Gi",
+            },
             "jobs": [{"sku": "literal"}],
         }
     )
     unrelated_extra = Template.from_dict(
         {
-            "target": {"service": "volcano"},
+            "target": {
+                "service": "volcano", "cpus_per_node": 4, "memory": "8Gi",
+            },
             "jobs": [{"sku": "literal"}],
             "_extra": {"volcano": {"future": True}},
         }

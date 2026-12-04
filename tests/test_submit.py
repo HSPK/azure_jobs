@@ -279,7 +279,10 @@ class TestBuildVolcanoJobNameSanitisation:
     def _conf(self, service: str) -> dict:
         target_extra: dict = {}
         if service == "volcano":
-            target_extra = {"namespace": "ns", "queue": "q", "context": ""}
+            target_extra = {
+                "namespace": "ns", "queue": "q", "context": "",
+                "cpus_per_node": 4, "memory": "8Gi",
+            }
         return {
             "description": "d",
             "target": {"name": "", "service": service, **target_extra},
@@ -328,12 +331,12 @@ class TestRenderTargetSection:
         conf = render_amlt_yaml(
             self._spec(
                 {
-                    "target": {"service": "volcano", "queue": "bonete04"},
+                    "target": {"service": "volcano", "queue": "team-b"},
                     "jobs": [{"name": "j"}],
                 }
             )
         )
-        assert conf["target"] == {"service": "volcano", "queue": "bonete04"}
+        assert conf["target"] == {"service": "volcano", "queue": "team-b"}
 
     def test_volcano_target_omits_name_when_user_omitted(self):
         conf = render_amlt_yaml(

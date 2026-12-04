@@ -7,8 +7,9 @@ from click.testing import CliRunner
 
 from azure_jobs.client.cli import main
 from azure_jobs.client.cli import k8s as k8s_cli
-from azure_jobs.client.k8s_manager import MSR02_PROFILE
 from azure_jobs.shared.errors import K8sError
+
+from .k8s_fakes import LOGIN_ARGS, TEST_PROFILE
 
 
 class FakeK8sManager:
@@ -24,7 +25,7 @@ class FakeK8sManager:
     def resolve_profile(self, name: str, **overrides):
         self._maybe_fail("resolve_profile")
         self.calls.append(("resolve_profile", (name, overrides)))
-        return MSR02_PROFILE
+        return TEST_PROFILE
 
     def install_tools(self, **options):
         self._maybe_fail("install")
@@ -51,8 +52,8 @@ class FakeK8sManager:
             "kubectl": "/usr/bin/kubectl",
             "oidc_login": "/home/u/.krew/bin/kubectl-oidc_login",
             "kubeconfig": str(self.kubeconfig),
-            "context": "oidc@msr02",
-            "namespace": "bonete01",
+            "context": "oidc@example-cluster",
+            "namespace": "team-a",
             "server": "https://cluster",
             "reachable": True,
         }
@@ -106,19 +107,34 @@ def test_k8s_and_k_alias_help_render() -> None:
 def test_login_and_compat_setup_dry_run_support_json() -> None:
     result = CliRunner().invoke(
         main,
-        ["--json", "k", "login", "--dry-run"],
+        ["--json", "k", "login", *LOGIN_ARGS, "--dry-run"],
     )
     assert result.exit_code == 0
     payload = json.loads(result.output)
     assert payload["metadata"]["kind"] == "k8s_login_plan"
-    assert payload["data"]["profile"] == "lambda-msr02"
+    assert payload["data"]["profile"] == "example-cluster"
+    assert payload["data"]["server"] == TEST_PROFILE.server
 
     compatibility = CliRunner().invoke(
         main,
-        ["--json", "k", "setup", "--dry-run"],
+        ["--json", "k", "setup", *LOGIN_ARGS, "--dry-run"],
     )
     assert compatibility.exit_code == 0
     assert json.loads(compatibility.output)["metadata"]["kind"] == "k8s_login_plan"
+
+
+def test_login_without_connection_settings_fails_without_writing_kubeconfig(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    result = CliRunner().invoke(main, ["--json", "k", "login", "--dry-run"])
+    assert result.exit_code == 1
+    payload = json.loads(result.output)
+    assert payload["status"] == "failed"
+    for option in ("--cluster", "--server", "--issuer-url", "--client-id"):
+        assert option in payload["message"]
+    assert not (tmp_path / ".kube").exists()
 
 
 def test_install_requires_non_json_and_confirmation(
@@ -206,7 +222,7 @@ def test_fresh_login_requires_session_disruption_confirmation(
     profile, options = next(
         value for name, value in accepted_manager.calls if name == "login"
     )
-    assert profile is MSR02_PROFILE
+    assert profile is TEST_PROFILE
     assert options == {
         "verify": True,
         "fresh": True,

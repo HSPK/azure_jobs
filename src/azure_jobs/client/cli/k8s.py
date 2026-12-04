@@ -7,7 +7,7 @@ from typing import Callable, TypeVar
 
 import click
 
-from azure_jobs.client.k8s_manager import K8sManager, PROFILES
+from azure_jobs.client.k8s_manager import K8sManager
 from azure_jobs.shared.errors import K8sError
 
 from . import main
@@ -63,7 +63,7 @@ def _profile_options(command: _Command) -> _Command:
     command = click.option(
         "--reset-namespace",
         is_flag=True,
-        help="Replace the existing context namespace with the profile default.",
+        help="Replace the existing context namespace with --namespace (or default).",
     )(command)
     command = click.option(
         "--fresh/--cached",
@@ -93,28 +93,27 @@ def _profile_options(command: _Command) -> _Command:
     command = click.option("--user", "user_name", default="", help="Kubeconfig user name.")(
         command
     )
-    command = click.option("--namespace", default="", help="Initial namespace.")(
-        command
-    )
+    command = click.option(
+        "--namespace", default="", help="Initial namespace [default: default]."
+    )(command)
     command = click.option(
         "--context",
         "context_name",
         default="",
-        help="Override context name.",
+        help="Kubeconfig context name [default: cluster name].",
     )(command)
     command = click.option(
         "--server",
         default="",
-        help="Override Kubernetes HTTPS API URL.",
+        help="Kubernetes HTTPS API URL (required for login).",
     )(command)
-    command = click.option("--cluster", default="", help="Override cluster name.")(
-        command
-    )
+    command = click.option(
+        "--cluster", default="", help="Cluster name (required for login)."
+    )(command)
     command = click.option(
         "--profile",
-        type=click.Choice(tuple(sorted(PROFILES))),
-        default="lambda-msr02",
-        show_default=True,
+        default="",
+        help="Optional login plan label; does not load built-in configuration.",
     )(command)
     return command
 

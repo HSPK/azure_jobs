@@ -14,6 +14,8 @@ def test_volcano_private_helpers_and_backend_registration() -> None:
                 "queue": "q",
                 "context": "ctx",
                 "gpus_per_node": 4,
+                "cpus_per_node": 4,
+                "memory": "8Gi",
             },
             "jobs": [{"sku": "x"}],
         }
@@ -21,7 +23,10 @@ def test_volcano_private_helpers_and_backend_registration() -> None:
 
     spec = volcano_mod._build_volcano_spec(template)
     loaded = volcano_mod._load_volcano_spec(
-        {"namespace": "ns-2", "queue": "q-2", "unknown": "ignored"}
+        {
+            "namespace": "ns-2", "queue": "q-2", "unknown": "ignored",
+            "cpus_per_node": 4, "memory": "8Gi",
+        }
     )
     normalized = volcano_mod._normalize_volcano_name("9.BAD_name")
     backend = get_backend("volcano")

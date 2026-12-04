@@ -50,6 +50,12 @@ UDS → FastAPI workspace resource → submission queue/backend → Azure/Volcan
 
 ## Key Conventions
 
+- **No environment-specific identifiers or credentials in the repository.**
+  Cluster endpoints/names, queues, namespaces, OIDC client IDs/issuers,
+  tenant/subscription IDs, and organization-specific identity-group rules must
+  come from user configuration, never built-in deployment profiles. Use only
+  synthetic identifiers and reserved example domains in tests and examples.
+  Generic backend/protocol defaults such as the `default` queue are allowed.
 - **CLI framework:** Click with `ignore_unknown_options=True` and `allow_extra_args=True` to pass arbitrary arguments through to job commands.
 - **Configuration merging** follows specific rules: dicts merge recursively, lists merge by index (zip), scalars are replaced by the last value. All scalar replacements use deep copy.
 - **Base template resolution:** dotted names like `subdir.filename` resolve to `AJ_HOME/subdir/filename.yaml`; plain names resolve relative to the current directory.

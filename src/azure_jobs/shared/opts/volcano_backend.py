@@ -82,6 +82,19 @@ def _image_pull_secrets(raw: object) -> list[str]:
     return names
 
 
+def _annotations(raw: object) -> dict[str, str]:
+    """Validate Job annotations without coercing YAML scalar values."""
+    if not isinstance(raw, dict):
+        raise ConfigError("Volcano annotations must be a mapping of strings to strings.")
+    result: dict[str, str] = {}
+    for key, value in raw.items():
+        key = _text(key, "annotations key")
+        if not isinstance(value, str):
+            raise ConfigError(f"Volcano annotations.{key} must be a string.")
+        result[key] = value
+    return result
+
+
 @dataclass
 class SchedulingOpts:
     """Job-wide scheduler, gang size, and pod placement settings."""
@@ -283,6 +296,7 @@ class VolcanoBackendOpts:
     blobfuse: BlobfuseOpts = field(default_factory=BlobfuseOpts)
     kubectl_timeouts: KubectlTimeouts = field(default_factory=KubectlTimeouts)
     image_pull_secrets: list[str] = field(default_factory=list)
+    annotations: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, raw: object) -> VolcanoBackendOpts:
@@ -299,4 +313,5 @@ class VolcanoBackendOpts:
             blobfuse=BlobfuseOpts.from_dict(raw.get("blobfuse")),
             kubectl_timeouts=KubectlTimeouts.from_dict(raw.get("kubectl_timeouts")),
             image_pull_secrets=_image_pull_secrets(raw.get("image_pull_secrets", [])),
+            annotations=_annotations(raw.get("annotations", {})),
         )

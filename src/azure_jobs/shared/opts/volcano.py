@@ -14,6 +14,7 @@ from azure_jobs.shared.spec import (
 
 from .volcano_runtime import (
     parse_capabilities,
+    parse_node_resources,
     parse_scratch_mount_path,
     parse_scratch_size,
     parse_workdir_mount_path,
@@ -37,7 +38,7 @@ class VolcanoOpts:
     queue: str = "default"
     context: str = ""
     gpus_per_node: int | None = None
-    cpus_per_node: int = 0
+    cpus_per_node: int | None = None
     memory: str = ""
     rdma: bool | None = None
     priority_class: str = ""
@@ -51,6 +52,16 @@ class VolcanoOpts:
     scratch_mount_path: str = ""
     scratch_size: str = ""
     tasks: dict[str, VolcanoTaskOpts] = field(default_factory=dict)
+
+    def resolve_resources(self) -> tuple[int, str]:
+        return parse_node_resources(
+            self.cpus_per_node
+            if self.cpus_per_node is not None
+            else self.container_args.get("cpus"),
+            self.memory
+            if self.memory != ""
+            else self.container_args.get("memory"),
+        )
 
     @classmethod
     def from_template(cls, template: "Template") -> "VolcanoOpts":
@@ -67,7 +78,7 @@ class VolcanoOpts:
             mount_path=scratch_mount_path,
         )
         tasks = tasks_from_template(template, container_args)
-        return cls(
+        opts = cls(
             namespace=target.namespace,
             queue=target.queue or "default",
             context=target.context,
@@ -88,6 +99,9 @@ class VolcanoOpts:
             scratch_size=scratch_size,
             tasks=tasks,
         )
+        if not opts.tasks:
+            opts.resolve_resources()
+        return opts
 
 
 def _load(data: dict) -> VolcanoOpts:
@@ -114,7 +128,10 @@ def _load(data: dict) -> VolcanoOpts:
         mount_path=scratch_mount_path,
     )
     values["tasks"] = load_tasks(values.get("tasks"))
-    return VolcanoOpts(**values)
+    opts = VolcanoOpts(**values)
+    if not opts.tasks:
+        opts.resolve_resources()
+    return opts
 
 
 def _resolve_volcano_run_shape(

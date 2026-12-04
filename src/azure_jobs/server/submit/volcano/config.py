@@ -11,10 +11,14 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from azure_jobs.shared.errors import ConfigError
 from azure_jobs.shared.job.spec import JobSpec
 from azure_jobs.shared.job.command import PRELUDE_COMMANDS
 from azure_jobs.shared.utils.naming import sanitize_dns1035
-from azure_jobs.shared.opts.volcano_runtime import parse_workdir_mount_path
+from azure_jobs.shared.opts.volcano_runtime import (
+    parse_node_resources,
+    parse_workdir_mount_path,
+)
 from azure_jobs.shared.opts.volcano_backend import VolcanoBackendOpts
 from . import constants as C
 from ._scripts import load_script
@@ -96,9 +100,9 @@ class VolcanoConfig:
     queue: str = "default"
     context: str = ""
     nodes: int = 1
-    gpus_per_node: int = C.DEFAULT_GPUS_PER_NODE
-    cpus_per_node: int = C.DEFAULT_CPUS_PER_NODE
-    memory: str = C.DEFAULT_MEMORY
+    gpus_per_node: int | None = None
+    cpus_per_node: int | None = None
+    memory: str = ""
     processes_per_node: int = 1
     image: str = ""
     command: list[str] = field(default_factory=list)
@@ -174,6 +178,9 @@ def build_volcano_config_from_request(request: JobSpec) -> VolcanoConfig:
     rdma = vol.rdma if vol.rdma is not None else gpus_per_node > 0
     tasks = _resolve_tasks(request, vol)
     nodes = sum(task.replicas for task in tasks) if tasks else request.nodes
+    cpus_per_node, memory = (
+        vol.resolve_resources() if not tasks else (vol.cpus_per_node, vol.memory)
+    )
 
     return VolcanoConfig(
         name=request.name,
@@ -182,13 +189,8 @@ def build_volcano_config_from_request(request: JobSpec) -> VolcanoConfig:
         context=vol.context,
         nodes=nodes,
         gpus_per_node=gpus_per_node,
-        cpus_per_node=(
-            vol.cpus_per_node
-            or vol.container_args.get("cpus", C.DEFAULT_CPUS_PER_NODE)
-        ),
-        memory=(
-            vol.memory or vol.container_args.get("memory", C.DEFAULT_MEMORY)
-        ),
+        cpus_per_node=cpus_per_node,
+        memory=memory,
         processes_per_node=request.processes_per_node,
         image=request.image,
         command=list(request.command),
@@ -316,8 +318,6 @@ def _validate_mount_conflicts(
     other_mount_paths: tuple[str, ...] = (),
 ) -> None:
     """Reject mount paths that hide other mounts or the uploaded code."""
-    from azure_jobs.shared.errors import ConfigError
-
     mount = PurePosixPath(mount_path)
     occupied = [
         C.SHM_MOUNT_PATH,
@@ -377,8 +377,6 @@ def build_volcano_job(
     if min_available is None:
         min_available = cfg.nodes
     if min_available > cfg.nodes:
-        from azure_jobs.shared.errors import ConfigError
-
         raise ConfigError(
             "Volcano scheduling.min_available cannot exceed the Pod count."
         )
@@ -405,6 +403,15 @@ def build_volcano_job(
         cpus_per_node = task.cpus_per_node if task else cfg.cpus_per_node
         memory = task.memory if task else cfg.memory
         gpus_per_node = task.gpus_per_node if task else cfg.gpus_per_node
+        cpus_per_node, memory = parse_node_resources(cpus_per_node, memory)
+        if (
+            isinstance(gpus_per_node, bool)
+            or not isinstance(gpus_per_node, int)
+            or gpus_per_node < 0
+        ):
+            raise ConfigError(
+                "Volcano gpus_per_node must be an explicit integer >= 0."
+            )
         rdma = task.rdma if task else cfg.rdma
         image = task.image if task else cfg.image
         setup_commands = task.setup_commands if task else cfg.setup_commands
@@ -713,6 +720,9 @@ def build_volcano_job(
             "tasks": tasks,
         },
     }
+
+    if cfg.settings.annotations:
+        job_spec["metadata"]["annotations"] = dict(cfg.settings.annotations)
 
     if cfg.priority_class:
         job_spec["spec"]["priorityClassName"] = cfg.priority_class

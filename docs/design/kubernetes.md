@@ -48,14 +48,15 @@ apt sources, requires an explicit override, and installs `kubectl`, Krew, and
 
 ### Login
 
-Login resolves the OIDC plugin, builds a profile, and merges kubeconfig
-atomically:
+Login requires explicit cluster/API/OIDC settings, resolves the OIDC plugin,
+builds a profile, and merges kubeconfig atomically. No environment-specific
+profiles or group-to-namespace rules are built in:
 
 1. preserve the existing file and namespace;
 2. write a candidate configuration;
 3. expose the device-code prompt directly;
 4. verify identity with `kubectl auth whoami`;
-5. derive the matching namespace group;
+5. retain the configured namespace without inferring it from identity groups;
 6. restore the previous file on failure.
 
 Authentication happens before namespace authorization. An `Unauthorized`

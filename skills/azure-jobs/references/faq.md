@@ -50,6 +50,9 @@ Availability is `limit - used`. GPU candidates consume
 `nodes * instance GPUs`; CPU candidates consume `nodes * instance vCPUs`.
 When accelerator or memory is omitted, it is not an exact filter.
 
+Instance catalogs use each VC's discovered region. A VC with no region is
+rejected with a discovery error, not silently mapped to a default region.
+
 Auto-selection order:
 
 1. requested tier, then allowed fallback tiers;

@@ -97,6 +97,21 @@ def parse_positive_quantity(raw: object, *, field_name: str) -> str:
     return value
 
 
+def parse_node_resources(cpus: object, memory: object) -> tuple[int, str]:
+    """Require explicit CPU and memory requests for a homogeneous job."""
+    if isinstance(cpus, bool) or not isinstance(cpus, int) or cpus < 1:
+        raise ConfigError(
+            "Volcano target.cpus_per_node (or jobs[0].submit_args."
+            "container_args.cpus) is required and must be an integer >= 1."
+        )
+    return cpus, parse_positive_quantity(
+        memory,
+        field_name=(
+            "Volcano target.memory (or jobs[0].submit_args.container_args.memory)"
+        ),
+    )
+
+
 def parse_optional_quantity(raw: object, *, field_name: str) -> str:
     if raw in (None, ""):
         return ""
@@ -119,6 +134,7 @@ def parse_scratch_size(raw: object, *, mount_path: str) -> str:
 __all__ = [
     "parse_capabilities",
     "parse_mount_path",
+    "parse_node_resources",
     "parse_optional_quantity",
     "parse_positive_quantity",
     "parse_scratch_mount_path",
