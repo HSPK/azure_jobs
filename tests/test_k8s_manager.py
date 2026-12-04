@@ -14,10 +14,11 @@ import yaml
 import azure_jobs.client.k8s_manager as k8s_mod
 from azure_jobs.client.k8s_manager import (
     K8sManager,
-    MSR02_PROFILE,
     redact_k8s_output,
 )
 from azure_jobs.shared.errors import K8sError
+
+from .k8s_fakes import TEST_PROFILE
 
 
 def completed(
@@ -59,20 +60,51 @@ def manager(tmp_path: Path) -> K8sManager:
     return K8sManager(home=home, runner=Runner())
 
 
-def test_profile_defaults_overrides_and_validation(manager: K8sManager) -> None:
+def test_profile_uses_explicit_connection_settings(manager: K8sManager) -> None:
     profile = manager.resolve_profile(
-        "lambda-msr02",
+        "custom-label",
         cluster="cluster-a",
+        server="https://k8s.example.invalid",
         context="oidc@cluster-a",
         namespace="team-a",
+        issuer_url="https://auth.example.invalid",
+        client_id="test-client-id",
     )
+    assert profile.name == "custom-label"
     assert profile.cluster == "cluster-a"
     assert profile.context == "oidc@cluster-a"
     assert profile.namespace == "team-a"
-    assert profile.server == MSR02_PROFILE.server
+    assert profile.server == TEST_PROFILE.server
 
-    with pytest.raises(K8sError, match="Unknown Kubernetes profile"):
-        manager.resolve_profile("unknown")
+    defaulted = manager.resolve_profile(
+        cluster="cluster-b",
+        server="https://other.example.invalid",
+        issuer_url="https://issuer.example.invalid",
+        client_id="another-test-client",
+    )
+    assert defaulted.name == "cluster-b"
+    assert defaulted.context == "cluster-b"
+    assert defaulted.user == "oidc-cluster-b"
+    assert defaulted.namespace == "default"
+    assert defaulted.client_id == "another-test-client"
+
+
+@pytest.mark.parametrize("missing", ["cluster", "server", "issuer_url", "client_id"])
+def test_profile_requires_explicit_connection_settings(
+    manager: K8sManager,
+    missing: str,
+) -> None:
+    options = {
+        "cluster": TEST_PROFILE.cluster,
+        "server": TEST_PROFILE.server,
+        "issuer_url": TEST_PROFILE.issuer_url,
+        "client_id": TEST_PROFILE.client_id,
+    }
+    del options[missing]
+    with pytest.raises(K8sError, match=f"--{missing.replace('_', '-')}"):
+        manager.resolve_profile(**options)
+    assert not manager.kubeconfig.exists()
+    assert manager._runner.calls == []
 
 
 @pytest.mark.parametrize(
@@ -94,7 +126,7 @@ def test_profile_rejects_invalid_values(
     value: str,
     message: str,
 ) -> None:
-    profile = replace(MSR02_PROFILE, **{field: value})
+    profile = replace(TEST_PROFILE, **{field: value})
     with pytest.raises(K8sError, match=message):
         manager._validate_profile(profile)
 
@@ -133,7 +165,7 @@ def test_setup_merges_existing_kubeconfig_and_creates_private_backup(
     manager = K8sManager(home=home, runner=Runner())
 
     result = manager.setup(
-        MSR02_PROFILE,
+        TEST_PROFILE,
         install_tools=False,
         verify=False,
     )
@@ -141,13 +173,13 @@ def test_setup_merges_existing_kubeconfig_and_creates_private_backup(
     written = yaml.safe_load(config.read_text(encoding="utf-8"))
     assert {item["name"] for item in written["clusters"]} == {
         "existing",
-        "msr02",
+        "example-cluster",
     }
-    assert written["current-context"] == "oidc@msr02"
+    assert written["current-context"] == "oidc@example-cluster"
     old_user = next(item for item in written["users"] if item["name"] == "oidc")
     assert old_user["user"]["token"] == "old"
     user = next(
-        item for item in written["users"] if item["name"] == "oidc-msr02"
+        item for item in written["users"] if item["name"] == "oidc-example-cluster"
     )
     assert user["user"]["exec"]["command"].endswith("kubectl-oidc_login")
     assert "--grant-type=device-code" in user["user"]["exec"]["args"]
@@ -159,7 +191,7 @@ def test_setup_merges_existing_kubeconfig_and_creates_private_backup(
     assert old["current-context"] == "existing"
 
 
-def test_setup_runs_packaged_installer_and_detects_namespace_group(
+def test_setup_runs_packaged_installer_without_inferring_namespace_from_groups(
     tmp_path: Path,
 ) -> None:
     home = tmp_path / "home"
@@ -176,7 +208,7 @@ def test_setup_runs_packaged_installer_and_detects_namespace_group(
             stdout=json.dumps(
                 {
                     "username": "user@example.com",
-                    "groups": ["system:authenticated", "external:bonete42esg"],
+                    "groups": ["system:authenticated", "external:team-c"],
                 }
             ),
         )
@@ -185,7 +217,7 @@ def test_setup_runs_packaged_installer_and_detects_namespace_group(
     install_oidc_plugin(home)
     manager = K8sManager(home=home, runner=runner)
     result = manager.setup(
-        MSR02_PROFILE,
+        TEST_PROFILE,
         kubernetes_minor="v1.33",
         force_repo=True,
     )
@@ -196,15 +228,16 @@ def test_setup_runs_packaged_installer_and_detects_namespace_group(
     assert setup_kwargs["env"]["AJ_K8S_FORCE_REPO"] == "1"
     assert setup_kwargs["timeout"] == 1800
     assert result["verified"] is True
-    assert result["namespace"] == "bonete42"
+    assert result["namespace"] == TEST_PROFILE.namespace
+    assert result["groups"] == ["system:authenticated", "external:team-c"]
     written = yaml.safe_load(manager.kubeconfig.read_text(encoding="utf-8"))
     context = next(
-        item for item in written["contexts"] if item["name"] == "oidc@msr02"
+        item for item in written["contexts"] if item["name"] == "oidc@example-cluster"
     )
-    assert context["context"]["namespace"] == "bonete42"
+    assert context["context"]["namespace"] == TEST_PROFILE.namespace
 
 
-def test_setup_verify_keeps_default_namespace_without_matching_group(
+def test_setup_verify_keeps_explicit_namespace(
     tmp_path: Path,
 ) -> None:
     runner = Runner(
@@ -218,20 +251,20 @@ def test_setup_verify_keeps_default_namespace_without_matching_group(
     install_oidc_plugin(tmp_path)
     manager = K8sManager(home=tmp_path, runner=runner)
     result = manager.setup(
-        MSR02_PROFILE,
+        TEST_PROFILE,
         install_tools=False,
         verify=True,
     )
-    assert result["namespace"] == "bonete01"
+    assert result["namespace"] == "team-a"
     assert result["verified"] is True
 
 
 def test_setup_rejects_bad_minor_and_supports_no_verify(manager: K8sManager) -> None:
     with pytest.raises(K8sError, match="must look like v1.32"):
-        manager.setup(MSR02_PROFILE, kubernetes_minor="latest")
+        manager.setup(TEST_PROFILE, kubernetes_minor="latest")
 
     result = manager.setup(
-        MSR02_PROFILE,
+        TEST_PROFILE,
         install_tools=False,
         verify=False,
     )
@@ -278,18 +311,18 @@ def test_repeated_login_preserves_namespace_and_avoids_backup(
             stdout=json.dumps(
                 {
                     "username": "user",
-                    "groups": ["external:bonete04esg"],
+                    "groups": ["external:unrelated-group"],
                 }
             ),
         )
 
     manager = K8sManager(home=home, runner=Runner(respond))
-    first = manager.login(MSR02_PROFILE)
-    second = manager.login(MSR02_PROFILE)
+    first = manager.login(replace(TEST_PROFILE, namespace="team-b"))
+    second = manager.login(TEST_PROFILE)
 
-    assert first["namespace"] == "bonete04"
+    assert first["namespace"] == "team-b"
     assert first["changed"] is True
-    assert second["namespace"] == "bonete04"
+    assert second["namespace"] == "team-b"
     assert second["changed"] is False
     assert second["backup"] == ""
     assert len(list((home / ".kube").glob("config.*.bak"))) == 0
@@ -308,15 +341,15 @@ def test_failed_login_restores_previous_kubeconfig(tmp_path: Path) -> None:
                 "users": [],
                 "contexts": [
                     {
-                        "name": "oidc@msr02",
+                        "name": "oidc@example-cluster",
                         "context": {
                             "cluster": "old",
                             "user": "old",
-                            "namespace": "bonete04",
+                            "namespace": "team-b",
                         },
                     }
                 ],
-                "current-context": "oidc@msr02",
+                "current-context": "oidc@example-cluster",
             }
         ),
         encoding="utf-8",
@@ -331,7 +364,7 @@ def test_failed_login_restores_previous_kubeconfig(tmp_path: Path) -> None:
 
     manager = K8sManager(home=home, runner=Runner(respond))
     with pytest.raises(K8sError, match="Unauthorized"):
-        manager.login(MSR02_PROFILE)
+        manager.login(TEST_PROFILE)
 
     assert config.read_text(encoding="utf-8") == original
     assert stat.S_IMODE(config.stat().st_mode) == 0o600
@@ -349,7 +382,7 @@ def test_failed_first_login_removes_new_kubeconfig(tmp_path: Path) -> None:
 
     manager = K8sManager(home=home, runner=Runner(respond))
     with pytest.raises(K8sError, match="Unauthorized"):
-        manager.login(MSR02_PROFILE)
+        manager.login(TEST_PROFILE)
     assert not manager.kubeconfig.exists()
 
 
@@ -362,7 +395,7 @@ def test_oidc_cache_cleanup_failures_are_actionable(manager: K8sManager) -> None
         )
     )
     with pytest.raises(K8sError, match="cleanup exited with 3"):
-        manager.login(MSR02_PROFILE)
+        manager.login(TEST_PROFILE)
 
     manager._runner = Runner(
         lambda command, _kwargs: (_ for _ in ()).throw(
@@ -370,7 +403,7 @@ def test_oidc_cache_cleanup_failures_are_actionable(manager: K8sManager) -> None
         )
     )
     with pytest.raises(K8sError, match="TimeoutExpired"):
-        manager.login(MSR02_PROFILE)
+        manager.login(TEST_PROFILE)
 
 
 def test_setup_script_missing_timeout_error_and_exit_are_actionable(
@@ -378,7 +411,7 @@ def test_setup_script_missing_timeout_error_and_exit_are_actionable(
 ) -> None:
     with patch.object(k8s_mod, "_SETUP_SCRIPT", Path("/missing/script")):
         with pytest.raises(K8sError, match="script is missing"):
-            manager.setup(MSR02_PROFILE)
+            manager.setup(TEST_PROFILE)
 
     manager._runner = Runner(
         lambda command, _kwargs: (_ for _ in ()).throw(
@@ -386,13 +419,13 @@ def test_setup_script_missing_timeout_error_and_exit_are_actionable(
         )
     )
     with pytest.raises(K8sError, match="TimeoutExpired"):
-        manager.setup(MSR02_PROFILE)
+        manager.setup(TEST_PROFILE)
 
     manager._runner = Runner(
         lambda command, _kwargs: completed(command, code=7)
     )
     with pytest.raises(K8sError, match="exited with 7"):
-        manager.setup(MSR02_PROFILE)
+        manager.setup(TEST_PROFILE)
 
 
 def test_invalid_kubeconfig_is_never_overwritten(tmp_path: Path) -> None:
@@ -402,12 +435,12 @@ def test_invalid_kubeconfig_is_never_overwritten(tmp_path: Path) -> None:
     manager = K8sManager(kubeconfig=config, home=tmp_path, runner=Runner())
 
     with pytest.raises(K8sError, match="it was not modified"):
-        manager.setup(MSR02_PROFILE, install_tools=False, verify=False)
+        manager.setup(TEST_PROFILE, install_tools=False, verify=False)
     assert config.read_text(encoding="utf-8") == "[invalid"
 
     config.write_text("- item\n", encoding="utf-8")
     with pytest.raises(K8sError, match="must contain a YAML object"):
-        manager.setup(MSR02_PROFILE, install_tools=False, verify=False)
+        manager.setup(TEST_PROFILE, install_tools=False, verify=False)
 
 
 def test_kubeconfig_backup_and_atomic_write_failures_are_actionable(
@@ -420,21 +453,21 @@ def test_kubeconfig_backup_and_atomic_write_failures_are_actionable(
 
     with patch.object(k8s_mod.shutil, "copy2", side_effect=OSError("backup denied")):
         with pytest.raises(K8sError, match="Cannot back up kubeconfig"):
-            manager.setup(MSR02_PROFILE, install_tools=False, verify=False)
+            manager.setup(TEST_PROFILE, install_tools=False, verify=False)
 
     with patch.object(k8s_mod.os, "replace", side_effect=OSError("replace denied")):
         with pytest.raises(K8sError, match="Cannot write kubeconfig"):
-            manager.setup(MSR02_PROFILE, install_tools=False, verify=False)
+            manager.setup(TEST_PROFILE, install_tools=False, verify=False)
 
 
 def test_kubeconfig_merge_replaces_only_matching_named_entries() -> None:
     incoming = K8sManager(
         home=Path("/tmp"),
         runner=Runner(),
-    )._profile_config(MSR02_PROFILE, Path("/plugin"))
+    )._profile_config(TEST_PROFILE, Path("/plugin"))
     current = {
         "clusters": [
-            {"name": "msr02", "cluster": {"server": "https://stale"}},
+            {"name": "example-cluster", "cluster": {"server": "https://stale"}},
             {"name": "other", "cluster": {"server": "https://other"}},
         ],
         "users": [],
@@ -444,21 +477,9 @@ def test_kubeconfig_merge_replaces_only_matching_named_entries() -> None:
 
     merged = K8sManager._merge_named_config(current, incoming)
 
-    assert len([item for item in merged["clusters"] if item["name"] == "msr02"]) == 1
+    assert len([item for item in merged["clusters"] if item["name"] == "example-cluster"]) == 1
     assert merged["extension"] == {"keep": True}
-    assert merged["current-context"] == "oidc@msr02"
-
-
-def test_set_context_namespace_rejects_disappeared_context(
-    manager: K8sManager,
-) -> None:
-    manager.kubeconfig.parent.mkdir(parents=True)
-    manager.kubeconfig.write_text(
-        yaml.safe_dump({"contexts": []}),
-        encoding="utf-8",
-    )
-    with pytest.raises(K8sError, match="disappeared"):
-        manager._set_context_namespace("missing", "team")
+    assert merged["current-context"] == "oidc@example-cluster"
 
 
 def test_status_reads_context_and_optional_reachability(
@@ -469,15 +490,15 @@ def test_status_reads_context_and_optional_reachability(
     runner = Runner(lambda command, _kwargs: completed(command, stdout="ok"))
     plugin = install_oidc_plugin(home)
     manager = K8sManager(home=home, runner=runner)
-    manager.setup(MSR02_PROFILE, install_tools=False, verify=False)
+    manager.setup(TEST_PROFILE, install_tools=False, verify=False)
 
     with patch.object(k8s_mod.shutil, "which", return_value="/usr/bin/kubectl"):
         result = manager.status(check_cluster=True)
 
     assert result["configured"] is True
-    assert result["context"] == "oidc@msr02"
-    assert result["namespace"] == "bonete01"
-    assert result["server"] == MSR02_PROFILE.server
+    assert result["context"] == "oidc@example-cluster"
+    assert result["namespace"] == "team-a"
+    assert result["server"] == TEST_PROFILE.server
     assert result["reachable"] is True
     assert result["oidc_login"] == str(plugin)
 
@@ -545,8 +566,8 @@ def test_resource_queries_use_narrow_fields_and_effective_namespace(
     runner = Runner(respond)
     install_oidc_plugin(home)
     manager = K8sManager(home=home, runner=runner)
-    manager.setup(MSR02_PROFILE, install_tools=False, verify=False)
-    manager.context = "oidc@msr02"
+    manager.setup(TEST_PROFILE, install_tools=False, verify=False)
+    manager.context = "oidc@example-cluster"
 
     assert manager.list_jobs() == [
         {"name": "job-a", "queue": "q", "phase": "Running", "reason": ""}
@@ -563,7 +584,7 @@ def test_resource_queries_use_narrow_fields_and_effective_namespace(
     commands = [" ".join(command) for command, _kwargs in runner.calls]
     resource_commands = [command for command in commands if " get " in command]
     assert resource_commands
-    assert all("-n bonete01" in command or "queues." in command for command in resource_commands)
+    assert all("-n team-a" in command or "queues." in command for command in resource_commands)
     assert not any("-o yaml" in command for command in commands)
     assert not any(
         "-o json " in command and "get events" not in command
@@ -728,7 +749,7 @@ def test_skip_tools_resolves_plugin_from_path_or_fails(
 
     with patch.object(k8s_mod.shutil, "which", return_value=str(discovered)):
         result = manager.setup(
-            MSR02_PROFILE,
+            TEST_PROFILE,
             install_tools=False,
             verify=False,
         )
@@ -741,7 +762,7 @@ def test_skip_tools_resolves_plugin_from_path_or_fails(
     with patch.object(k8s_mod.shutil, "which", return_value=None):
         with pytest.raises(K8sError, match="oidc-login is not installed"):
             manager.setup(
-                MSR02_PROFILE,
+                TEST_PROFILE,
                 install_tools=False,
                 verify=False,
             )
@@ -773,16 +794,12 @@ def test_named_job_and_unmatched_context_branches(tmp_path: Path) -> None:
     assert "metadata.name=job-a" in runner.calls[-1][0]
 
 
-def test_rows_and_group_namespace_helpers() -> None:
+def test_rows_helper() -> None:
     assert K8sManager._rows("", ("a",)) == []
     assert K8sManager._rows("one\ttwo\n", ("a", "b", "c")) == [
         {"a": "one", "b": "two", "c": ""}
     ]
     assert K8sManager._rows("\nvalue\n", ("a",)) == [{"a": "value"}]
-    assert K8sManager._namespace_from_groups(
-        ["system:authenticated", "external:bonete09-scalt-esg"]
-    ) == "bonete09"
-    assert K8sManager._namespace_from_groups(["other"]) == ""
 
 
 def test_redaction_covers_urls_bearer_and_assignments() -> None:

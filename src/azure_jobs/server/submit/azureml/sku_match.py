@@ -15,7 +15,6 @@ from azure_jobs.shared.types.azure import SeriesQuota, VCInfo
 from azure_jobs.shared.types.instance import InstanceTypeInfo
 
 _AMD_GPUS = frozenset({"MI50", "MI100", "MI200", "MI300X"})
-_DEFAULT_REGION = "westus2"
 _MAX_REJECTION_REASONS = 8
 
 CatalogCache = MutableMapping[tuple[str, str], list[InstanceTypeInfo]]
@@ -72,7 +71,7 @@ def _catalog_for_vc(
     client: AzureClient,
     catalog_cache: CatalogCache | None,
 ) -> list[InstanceTypeInfo]:
-    region = vc.region or _DEFAULT_REGION
+    region = _vc_region(vc)
     key = (vc.subscription_id.casefold(), region.casefold())
     if catalog_cache is not None and key in catalog_cache:
         return catalog_cache[key]
@@ -87,6 +86,16 @@ def _catalog_for_vc(
     if catalog_cache is not None:
         catalog_cache[key] = rows
     return rows
+
+
+def _vc_region(vc: VCInfo) -> str:
+    region = vc.region.strip()
+    if not region:
+        raise SkuResolveError(
+            f"VC '{vc.name}' has no region in its discovery metadata; "
+            "refresh VC discovery and verify the virtual cluster location."
+        )
+    return region
 
 
 def _matching_catalog_rows(
@@ -130,7 +139,7 @@ def match_vc(
         nodes=nodes,
         gpus_per_node=gpus_per_node,
     )
-    region = vc.region or _DEFAULT_REGION
+    region = _vc_region(vc)
 
     vc_series = {sq.series for sq in vc.quotas}
     series_catalog: dict[str, list[InstanceTypeInfo]] = {}

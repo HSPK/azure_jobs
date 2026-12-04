@@ -20,7 +20,7 @@ class Target:
     queue: str = "default"
     context: str = ""
     gpus_per_node: int | None = None
-    cpus_per_node: int = 0
+    cpus_per_node: int | None = None
     memory: str = ""
     rdma: bool | None = None
     priority_class: str = ""

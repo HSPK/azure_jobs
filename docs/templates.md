@@ -117,7 +117,9 @@ SLA-tier quota must cover the selected instance. Ranking is:
 5. stable VC coordinates.
 
 Subscription/resource group filter VC discovery. An explicit VC uses the same
-exact match and tier fallback. Diagnose with:
+exact match and tier fallback. Catalog lookup uses the VC's discovered region;
+a VC without a region is rejected rather than queried in a default region.
+Diagnose with:
 
 ```bash
 aj quota list --full
@@ -155,6 +157,13 @@ config:
 The default `kubectl-exec` strategy copies code through a helper pod into the
 PVC, then into the job's pod work directory. Without both PVC variables, it
 does not transfer code.
+
+Homogeneous jobs require explicit `target.cpus_per_node` and `target.memory`
+(or the existing `jobs[0].submit_args.container_args.cpus` and `.memory`
+fields). CPU count must be a positive integer and memory a positive Kubernetes
+quantity. There are no default node CPU, memory, or GPU requests: GPU count
+comes from the template or this invocation's `-p`, including explicit `0` for
+CPU-only jobs. Heterogeneous jobs specify resources on every Task instead.
 
 Blob archive alternative:
 
@@ -328,8 +337,13 @@ command, once per node in the native runner.
 ## Volcano backend controls
 
 Optional controls live under `config._extra.volcano`. Omitted fields preserve
-the existing backend defaults; the same controls apply to all homogeneous and
-heterogeneous task Pods.
+the existing backend defaults. Controls support both homogeneous and
+heterogeneous jobs.
+
+Set `annotations` under `config._extra.volcano` to customize the Volcano Job's
+top-level `metadata.annotations` (not the Pod templates). Keys and values must
+be strings; quote YAML booleans and numbers such as `"true"` and `"123"`.
+Omitting the field or using an empty mapping leaves annotations absent.
 
 Set `image_pull_secrets: [registry-pull]` under `config._extra.volcano` to
 reference existing image-pull Secrets in the target namespace. Names are
@@ -342,6 +356,8 @@ Existing Pods are not changed by updating a template.
 config:
   _extra:
     volcano:
+      annotations:
+        example.com/owner: training
       scheduling:
         scheduler_name: volcano
         plugins:

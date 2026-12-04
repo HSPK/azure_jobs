@@ -31,11 +31,8 @@ _RESOURCE_NAME_RE = re.compile(
     r"^[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?$"
 )
 _K8S_MINOR_RE = re.compile(r"^v[0-9]+\.[0-9]+$")
-_GROUP_NAMESPACE_RE = re.compile(
-    r"^(?:external:)?(bonete[0-9]+)(?:-scalt-)?esg$",
-    re.IGNORECASE,
-)
 OIDC_LOGIN_TIMEOUT = 600
+DEFAULT_OIDC_SCOPES = "openid,profile,email,offline_access"
 _URL_QUERY = re.compile(r"(https?://[^?\s]+)\?[^\s]+", re.IGNORECASE)
 _BEARER = re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]+", re.IGNORECASE)
 _SECRET_ASSIGNMENT = re.compile(
@@ -57,21 +54,7 @@ class K8sProfile:
     user: str
     issuer_url: str
     client_id: str
-    extra_scopes: str = "openid,profile,email,offline_access"
-
-
-MSR02_PROFILE = K8sProfile(
-    name="lambda-msr02",
-    cluster="msr02",
-    server="https://msr02.gw.lambda.ai",
-    context="oidc@msr02",
-    namespace="bonete01",
-    user="oidc-msr02",
-    issuer_url="https://auth.lambdalabs.com/",
-    client_id="FkDN3B4toTrDElMTpzBbTpIdqGLiZHKp",
-)
-
-PROFILES: dict[str, K8sProfile] = {MSR02_PROFILE.name: MSR02_PROFILE}
+    extra_scopes: str = DEFAULT_OIDC_SCOPES
 
 
 def redact_k8s_output(value: str) -> str:
@@ -102,7 +85,7 @@ class K8sManager:
 
     def resolve_profile(
         self,
-        profile_name: str,
+        profile_name: str = "",
         *,
         cluster: str = "",
         server: str = "",
@@ -113,22 +96,31 @@ class K8sManager:
         client_id: str = "",
         extra_scopes: str = "",
     ) -> K8sProfile:
-        if profile_name not in PROFILES:
-            raise K8sError(
-                f"Unknown Kubernetes profile {profile_name!r}. "
-                f"Available: {', '.join(sorted(PROFILES))}."
+        missing = [
+            option
+            for option, value in (
+                ("--cluster", cluster),
+                ("--server", server),
+                ("--issuer-url", issuer_url),
+                ("--client-id", client_id),
             )
-        base = PROFILES[profile_name]
+            if not value
+        ]
+        if missing:
+            raise K8sError(
+                f"Kubernetes login requires explicit configuration: "
+                f"{', '.join(missing)}. No built-in cluster profiles are provided."
+            )
         profile = K8sProfile(
-            name=profile_name,
-            cluster=cluster or base.cluster,
-            server=server or base.server,
-            context=context or base.context,
-            namespace=namespace or base.namespace,
-            user=user or base.user,
-            issuer_url=issuer_url or base.issuer_url,
-            client_id=client_id or base.client_id,
-            extra_scopes=extra_scopes or base.extra_scopes,
+            name=profile_name or cluster,
+            cluster=cluster,
+            server=server,
+            context=context or cluster,
+            namespace=namespace or "default",
+            user=user or f"oidc-{cluster}",
+            issuer_url=issuer_url,
+            client_id=client_id,
+            extra_scopes=extra_scopes or DEFAULT_OIDC_SCOPES,
         )
         self._validate_profile(profile)
         return profile
@@ -248,13 +240,7 @@ class K8sManager:
             self.context = profile.context
             self.namespace = self.effective_namespace()
             auth = self.auth_whoami(interactive=True)
-            detected = self._namespace_from_groups(auth.get("groups") or [])
-            if detected and detected != self.namespace:
-                self._set_context_namespace(profile.context, detected)
-                self.namespace = detected
-                result["namespace"] = detected
-            else:
-                result["namespace"] = self.namespace
+            result["namespace"] = self.namespace
             result["verified"] = True
             result["username"] = str(auth.get("username") or "")
             result["groups"] = list(auth.get("groups") or [])
@@ -533,26 +519,6 @@ class K8sManager:
                 f"Cannot write kubeconfig {self.kubeconfig} "
                 f"({type(exc).__name__}: {exc})."
             ) from exc
-
-    def _set_context_namespace(self, context: str, namespace: str) -> None:
-        value = self._read_kubeconfig()
-        found = False
-        for entry in value.get("contexts") or []:
-            if isinstance(entry, dict) and entry.get("name") == context:
-                entry.setdefault("context", {})["namespace"] = namespace
-                found = True
-                break
-        if not found:
-            raise K8sError(f"Context {context!r} disappeared from kubeconfig.")
-        self._write_kubeconfig(value)
-
-    @staticmethod
-    def _namespace_from_groups(groups: list[object]) -> str:
-        for raw in groups:
-            match = _GROUP_NAMESPACE_RE.fullmatch(str(raw))
-            if match:
-                return match.group(1).lower()
-        return ""
 
     def _kubectl_base(self) -> list[str]:
         command = ["kubectl", "--kubeconfig", str(self.kubeconfig)]
@@ -858,8 +824,6 @@ class K8sManager:
 __all__ = [
     "K8sManager",
     "K8sProfile",
-    "MSR02_PROFILE",
     "OIDC_LOGIN_TIMEOUT",
-    "PROFILES",
     "redact_k8s_output",
 ]

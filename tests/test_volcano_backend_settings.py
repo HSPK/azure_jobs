@@ -36,6 +36,90 @@ def _settings(**overrides) -> VolcanoBackendOpts:
     return VolcanoBackendOpts.from_dict(overrides)
 
 
+@pytest.mark.parametrize(
+    ("target", "message"),
+    [
+        ({}, "cpus_per_node"),
+        ({"cpus_per_node": 4}, "memory"),
+        ({"memory": "8Gi"}, "cpus_per_node"),
+        ({"cpus_per_node": 0, "memory": "8Gi"}, "cpus_per_node"),
+        ({"cpus_per_node": -1, "memory": "8Gi"}, "cpus_per_node"),
+        ({"cpus_per_node": True, "memory": "8Gi"}, "cpus_per_node"),
+        ({"cpus_per_node": 4, "memory": "0"}, "memory"),
+        ({"cpus_per_node": 4, "memory": "invalid"}, "memory"),
+    ],
+)
+def test_homogeneous_resources_are_required_on_template_and_wire(
+    target: dict, message: str,
+) -> None:
+    template = Template.from_dict({"target": {"service": "volcano", **target}})
+    with pytest.raises(ConfigError, match=message):
+        VolcanoOpts.from_template(template)
+    payload = JobSpec(name="resources", service="volcano").to_dict()
+    payload["backend_spec"] = target
+    with pytest.raises(ConfigError, match=message):
+        _spec_from_payload(payload)
+
+
+def test_explicit_legacy_resources_and_zero_gpus_reach_manifest() -> None:
+    template = Template.from_dict({
+        "target": {"service": "volcano", "gpus_per_node": 0},
+        "jobs": [{"submit_args": {"container_args": {"cpus": 3, "memory": "6Gi"}}}],
+    })
+    request = JobSpec(
+        name="cpu-only", service="volcano",
+        backend_spec=VolcanoOpts.from_template(template),
+    )
+    cfg = build_volcano_config_from_request(_spec_from_payload(request.to_dict()))
+    job = build_volcano_job(cfg, namespace="training")
+    for task in job["spec"]["tasks"]:
+        resources = task["template"]["spec"]["containers"][0]["resources"]
+        assert resources == {
+            "requests": {"cpu": "3", "memory": "6Gi"},
+            "limits": {"cpu": "3", "memory": "6Gi"},
+        }
+
+
+def test_invalid_explicit_cpu_does_not_fall_back_to_legacy_container_args() -> None:
+    template = Template.from_dict({
+        "target": {"service": "volcano", "cpus_per_node": 0, "memory": "8Gi"},
+        "jobs": [{"submit_args": {"container_args": {"cpus": 4}}}],
+    })
+    with pytest.raises(ConfigError, match="cpus_per_node"):
+        VolcanoOpts.from_template(template)
+
+
+@pytest.mark.parametrize(
+    ("resources", "message"),
+    [
+        ({}, "cpus_per_node"),
+        ({"cpus_per_node": 4}, "memory"),
+        ({"cpus_per_node": 4, "memory": "8Gi"}, "gpus_per_node"),
+    ],
+)
+def test_manifest_builder_rejects_unspecified_node_resources(
+    resources: dict, message: str,
+) -> None:
+    with pytest.raises(ConfigError, match=message):
+        build_volcano_job(
+            VolcanoConfig(name="missing-resources", **resources), namespace="training",
+        )
+
+
+def test_submission_rejects_missing_resources_before_upload() -> None:
+    request = JobSpec(
+        name="missing-resources", service="volcano", backend_spec=VolcanoOpts(),
+    )
+    with (
+        patch.object(entry.shutil, "which", return_value="/usr/bin/kubectl"),
+        patch.object(entry, "pick_uploader") as pick,
+    ):
+        result = entry.submit_via_volcano(request)
+    assert result.status == "failed"
+    assert "cpus_per_node" in result.error
+    pick.assert_not_called()
+
+
 @pytest.mark.parametrize("placement", ["required", "preferred", "none"])
 def test_settings_survive_template_wire_and_manifest(placement: str) -> None:
     raw = {
@@ -57,9 +141,17 @@ def test_settings_survive_template_wire_and_manifest(placement: str) -> None:
         "blobfuse": {"cache_dir": "/remote/cache", "version": "2.6.1"},
         "kubectl_timeouts": {"default": 90, "exec": 300},
         "image_pull_secrets": ["registry-pull", "registry.backup"],
+        "annotations": {
+            "example.com/owner": "training",
+            "example.com/empty": "",
+            "example.com/details": "first line\nsecond line",
+        },
     }
     template = Template.from_dict({
-        "target": {"service": "volcano", "namespace": "training"},
+        "target": {
+            "service": "volcano", "namespace": "training",
+            "cpus_per_node": 4, "memory": "8Gi",
+        },
         "_extra": {"volcano": raw},
     })
     request = JobSpec(
@@ -70,9 +162,11 @@ def test_settings_survive_template_wire_and_manifest(placement: str) -> None:
     cfg = build_volcano_config_from_request(rebuilt)
     assert cfg.settings == _settings(**raw)
     job = build_volcano_job(cfg, namespace="training")
+    assert job["metadata"]["annotations"] == raw["annotations"]
     assert job["spec"]["minAvailable"] == 1
     assert job["spec"]["plugins"] == raw["scheduling"]["plugins"]
     for task in job["spec"]["tasks"]:
+        assert "annotations" not in task["template"]["metadata"]
         pod = task["template"]["spec"]
         container = pod["containers"][0]
         assert pod["schedulerName"] == "custom-scheduler"
@@ -101,10 +195,21 @@ def test_settings_survive_template_wire_and_manifest(placement: str) -> None:
                 term = preferred["podAffinityTerm"]
             assert term["topologyKey"] == "topology.kubernetes.io/zone"
 
+    job["metadata"]["annotations"]["example.com/owner"] = "changed"
+    assert cfg.settings.annotations == raw["annotations"]
+
 
 @pytest.mark.parametrize(
     "raw",
     [
+        {"annotations": []},
+        {"annotations": None},
+        {"annotations": "example.com/owner=training"},
+        {"annotations": {1: "value"}},
+        {"annotations": {"": "value"}},
+        {"annotations": {"example.com/flag": True}},
+        {"annotations": {"example.com/count": 1}},
+        {"annotations": {"example.com/value": None}},
         {"image_pull_secrets": "registry-pull"},
         {"image_pull_secrets": None},
         {"image_pull_secrets": [{"name": "registry-pull"}]},
@@ -155,9 +260,22 @@ def test_gang_size_cannot_exceed_pod_count() -> None:
         build_volcano_job(cfg, namespace="training")
 
 
+@pytest.mark.parametrize("raw", [{}, {"annotations": {}}])
+def test_omitted_annotations_preserve_job_metadata(raw: dict) -> None:
+    cfg = VolcanoConfig(
+        name="no-annotations", gpus_per_node=0, cpus_per_node=4, memory="8Gi",
+        settings=_settings(**raw),
+    )
+    job = build_volcano_job(cfg, namespace="training")
+    assert "annotations" not in job["metadata"]
+
+
 @pytest.mark.parametrize("raw", [{}, {"image_pull_secrets": []}])
 def test_omitted_pull_secrets_preserve_service_account_defaults(raw: dict) -> None:
-    cfg = VolcanoConfig(name="public-image", settings=_settings(**raw))
+    cfg = VolcanoConfig(
+        name="public-image", gpus_per_node=0, cpus_per_node=4, memory="8Gi",
+        settings=_settings(**raw),
+    )
     job = build_volcano_job(cfg, namespace="training")
     for task in job["spec"]["tasks"]:
         assert "imagePullSecrets" not in task["template"]["spec"]
@@ -182,7 +300,9 @@ def test_secret_and_job_deadlines_are_used_in_submission() -> None:
     })
     request = JobSpec(
         name="deadline", service="volcano", image="image",
-        backend_spec=VolcanoOpts(namespace="training", settings=settings),
+        backend_spec=VolcanoOpts(
+            namespace="training", cpus_per_node=4, memory="8Gi", settings=settings,
+        ),
         storage={"data": StorageMount("account", "container", "/mnt/data")},
     )
     uploader = MagicMock()

@@ -23,6 +23,10 @@ target:
   `default`; context is passed to kubectl.
 - `gpus_per_node: 0` is CPU-only. RDMA defaults off for CPU-only and on for GPU
   unless explicit.
+- Homogeneous jobs must supply `target.cpus_per_node` and `target.memory`, or
+  their legacy `jobs[0].submit_args.container_args.cpus`/`.memory` equivalents.
+  Missing resources fail validation; aj does not guess a node size. GPU count
+  must come from the template or the current invocation's `-p`.
 - `target.name` is not a Kubernetes compute name.
 - `target.labels` applies to both the Job and every task's Pod template,
   including heterogeneous tasks. Generated `app` labels take precedence;
@@ -57,6 +61,11 @@ Read [templates](templates.md#heterogeneous-volcano-tasks) for the schema.
 
 ## Backend controls
 
+Use `config._extra.volcano.annotations` for custom top-level Job
+`metadata.annotations`, not Pod annotations. Supply a string-to-string mapping;
+quote YAML boolean and numeric values. Omitted or empty mappings leave the
+Job's annotations absent.
+
 Private job images can reference existing target-namespace Secrets with
 `config._extra.volcano.image_pull_secrets: [registry-pull]`. This emits
 `spec.imagePullSecrets` on each homogeneous or heterogeneous task Pod. Use
@@ -75,6 +84,8 @@ version, and deadlines; omit fields to retain their defaults.
 config:
   _extra:
     volcano:
+      annotations:
+        example.com/owner: training
       scheduling:
         scheduler_name: volcano
         plugins: {svc: [], env: []}
@@ -148,11 +159,20 @@ complex commands; increasing deadlines does not fix gateway argument blocking.
 `aj k8s` manages client access and Volcano resources; `aj k` is the short
 alias. It does not create a Kubernetes cluster.
 
-Preview the built-in msr02 OIDC profile:
+Preview tool installation:
 
 ```bash
 aj --json k install --dry-run
-aj --json k login --dry-run
+```
+
+Preview login with explicit connection settings:
+
+```bash
+aj --json k login --dry-run \
+  --cluster <CLUSTER_NAME> \
+  --server https://<API_SERVER> \
+  --issuer-url https://<OIDC_ISSUER>/ \
+  --client-id <PUBLIC_OIDC_CLIENT_ID>
 ```
 
 Install tools once after showing the plan and obtaining confirmation:
@@ -161,16 +181,26 @@ Install tools once after showing the plan and obtaining confirmation:
 aj k install
 ```
 
-Then log in without repeating apt/Krew work:
+Then log in using explicit cluster/OIDC settings without repeating apt/Krew
+work. aj has no built-in cluster profiles:
 
 ```bash
-aj k login
+aj k login \
+  --cluster <CLUSTER_NAME> \
+  --server https://<API_SERVER> \
+  --issuer-url https://<OIDC_ISSUER>/ \
+  --client-id <PUBLIC_OIDC_CLIENT_ID> \
+  --namespace <NAMESPACE>
 aj k status --check-cluster
 ```
 
+Append `--dry-run` to preview login without mutation. Context defaults to the
+cluster name, kubeconfig user to `oidc-<CLUSTER_NAME>`, and initial namespace
+to `default`. `--profile` is only an optional login-plan label.
+
 Install may use sudo and add the Kubernetes apt repository/key. Login asks for
 confirmation before clearing stale OIDC tokens because that may sign out the
-current user, atomically merges kubeconfig, preserves the discovered namespace,
+current user, atomically merges kubeconfig, preserves the configured namespace,
 and restores the prior config if authentication fails. Use `--cached` when
 token cleanup is not intended. Never pass install's `--yes`, `--force-repo`,
 or `--reinstall` without explicit approval. Repeated install is otherwise a
@@ -180,10 +210,13 @@ During login, relay the displayed device-code URL/code to the user and wait
 for them to authenticate. aj streams that prompt on stderr and allows up to
 ten minutes; it does not silently capture the prompt.
 
-Override profile details when the user supplies a different cluster:
+Use optional context/user flags to customize kubeconfig names. Namespace is
+never inferred from identity groups; add `--reset-namespace` to replace an
+existing context namespace:
 
 ```bash
 aj k login \
+  --cluster <CLUSTER_NAME> \
   --server https://<API_SERVER> \
   --context <CONTEXT> \
   --namespace <NAMESPACE> \

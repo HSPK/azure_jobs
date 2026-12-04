@@ -67,7 +67,9 @@ class TestExtraField:
         tmpl = Template.from_dict(
             {
                 "jobs": [{"name": "j", "sku": "x"}],
-                "target": {"service": "volcano"},
+                "target": {
+                    "service": "volcano", "cpus_per_node": 4, "memory": "8Gi",
+                },
                 "_extra": extra,
             }
         )
@@ -424,7 +426,11 @@ class TestSubmitViaVolcanoStrategyDispatch:
             yield
 
     def _run(self, strategy: str, uploader_result: CodeUploadResult) -> JobResult:
-        spec = JobSpec(name="j-abc", service="volcano", code_dir="/some/code", extra={"code_upload": {"strategy": strategy}}, backend_spec=VolcanoOpts(namespace="ns-x"))
+        spec = JobSpec(
+            name="j-abc", service="volcano", code_dir="/some/code",
+            extra={"code_upload": {"strategy": strategy}},
+            backend_spec=VolcanoOpts(namespace="ns-x", cpus_per_node=4, memory="8Gi"),
+        )
         fake_uploader = MagicMock()
         fake_uploader.name = strategy
         fake_uploader.prepare.return_value = uploader_result
@@ -466,7 +472,11 @@ class TestSubmitViaVolcanoStrategyDispatch:
         assert "blob" in r.note
 
     def test_unknown_strategy_returns_clean_error_not_crash(self):
-        spec = JobSpec(name="j-abc", service="volcano", code_dir="/some/code", extra={"code_upload": {"strategy": "hocus-pocus"}}, backend_spec=VolcanoOpts(namespace="ns-x"))
+        spec = JobSpec(
+            name="j-abc", service="volcano", code_dir="/some/code",
+            extra={"code_upload": {"strategy": "hocus-pocus"}},
+            backend_spec=VolcanoOpts(namespace="ns-x", cpus_per_node=4, memory="8Gi"),
+        )
         r = submit_via_volcano(spec)
         assert r.status == "failed"
         assert "hocus-pocus" in r.error
@@ -560,7 +570,9 @@ class TestRenderAmltDoesNotLeakExtra:
         tmpl = Template.from_dict(
             {
                 "jobs": [{"name": "j", "sku": "x", "command": ["echo"]}],
-                "target": {"service": "volcano"},
+                "target": {
+                    "service": "volcano", "cpus_per_node": 4, "memory": "8Gi",
+                },
                 "environment": {"image": "img"},
                 "_extra": {
                     "code_upload": {

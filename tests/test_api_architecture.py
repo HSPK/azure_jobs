@@ -21,6 +21,21 @@ SDK = SRC / "sdk"
 SERVER = SRC / "server"
 CLI = CLIENT / "cli"
 
+
+def test_kubernetes_has_no_built_in_deployment_profiles():
+    """Cluster connection settings must be supplied by the user."""
+    tree = ast.parse((CLIENT / "k8s_manager.py").read_text(encoding="utf-8"))
+    profiles = [
+        node.lineno
+        for statement in tree.body
+        if isinstance(statement, (ast.Assign, ast.AnnAssign))
+        for node in ast.walk(statement)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "K8sProfile"
+    ]
+    assert profiles == [], f"Built-in Kubernetes profiles at lines {profiles}"
+
 #: Files that define the contract itself. Implementations may import more.
 CONTRACT_FILES = ("models.py", "errors.py", "http.py")
 

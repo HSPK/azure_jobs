@@ -58,35 +58,43 @@ must present the plan and obtain confirmation before using `--yes`. Repeating
 install is a no-op when both kubectl and oidc-login already exist;
 `--reinstall` is required to rerun apt/Krew.
 
-## Log in to msr02
+## Log in to a cluster
 
-Daily login does not run apt or Krew:
+Login does not run apt or Krew. There are no built-in cluster profiles:
+provide your cluster and public OIDC connection settings explicitly.
 
 ```bash
-aj --json k login --dry-run
-aj k login
+aj k login \
+  --cluster <CLUSTER_NAME> \
+  --server https://<API_SERVER> \
+  --issuer-url https://<OIDC_ISSUER>/ \
+  --client-id <PUBLIC_OIDC_CLIENT_ID> \
+  --namespace <NAMESPACE>
 ```
 
-The built-in `lambda-msr02` profile merges context `oidc@msr02` with
-device-code authentication. Login:
+Add `--dry-run` (optionally with global `--json`) to preview without changes.
+The context defaults to the cluster name, the kubeconfig user to
+`oidc-<CLUSTER_NAME>`, and the initial namespace to `default`. `--profile`
+only labels the login plan; it does not load connection settings. Login:
 
 1. resolves the existing `oidc-login` plugin;
 2. atomically merges and backs up kubeconfig only when content changes;
-3. preserves an already discovered namespace such as `bonete04`;
+3. preserves the existing context namespace unless `--reset-namespace` is set;
 4. asks for confirmation before clearing stale OIDC tokens, because clearing
    the cache may sign out the current Kubernetes user;
 5. displays the device-code prompt directly, waits up to ten minutes, verifies
-   `kubectl auth whoami`, and derives the matching `bonete*` group;
+   `kubectl auth whoami`, without deriving namespace from identity groups;
 6. restores the previous kubeconfig if authentication fails.
 
-Useful options:
+Useful options to append to the login command above:
 
-```bash
-aj k login --cached               # keep cached tokens; no sign-out confirmation
-aj k login --no-verify            # merge only
-aj k login --reset-namespace      # restore profile default before detection
-aj k login --server https://... --issuer-url https://... --client-id ...
-aj k login --kubeconfig /path/to/config
+```text
+--cached                       Keep cached tokens; no sign-out confirmation.
+--no-verify                    Merge only.
+--reset-namespace              Apply --namespace (or default) to an existing context.
+--context <CONTEXT>            Set the kubeconfig context name.
+--user <USER_NAME>             Set the kubeconfig user name.
+--kubeconfig /path/to/config   Select a kubeconfig file.
 ```
 
 `aj k setup` remains a deprecated alias for `aj k login`; it no longer
@@ -171,5 +179,5 @@ kubectl oidc-login clean
 ```
 
 If tool installation fails, preserve the complete install output. If
-authentication succeeds but namespace discovery does not, inspect
-`kubectl auth whoami -o json` and pass the namespace explicitly.
+authentication succeeds but authorization fails, verify the selected
+namespace and pass it explicitly. aj does not infer namespace from OIDC groups.

@@ -40,9 +40,10 @@ class TestBuildSpecBackendIsTheOnlyDispatch:
         tmpl = _build_tmpl(
             service="volcano",
             namespace="ns-x",
-            queue="bonete04",
+            queue="team-b",
             context="ctx",
             gpus_per_node=4,
+            cpus_per_node=4,
             memory="32Gi",
             labels={"team": "infra"},
         )
@@ -65,7 +66,7 @@ class TestBuildSpecBackendIsTheOnlyDispatch:
         vol = spec.backend_spec
         assert isinstance(vol, VolcanoOpts)
         assert vol.namespace == "ns-x"
-        assert vol.queue == "bonete04"
+        assert vol.queue == "team-b"
         assert vol.context == "ctx"
         assert vol.gpus_per_node == 4
         assert vol.memory == "32Gi"

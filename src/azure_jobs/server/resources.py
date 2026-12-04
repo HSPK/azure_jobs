@@ -403,7 +403,7 @@ def _spec_from_payload(payload: dict) -> Any:
         spec.template = Template.from_dict(source)
     if backend_spec is not None and not isinstance(backend_spec, dict):
         spec.backend_spec = backend_spec
-    elif backend_spec:
+    elif backend_spec is not None:
         import azure_jobs.shared.opts  # noqa: F401  (registers spec hooks)
         from azure_jobs.shared.spec import get_spec_hooks
 

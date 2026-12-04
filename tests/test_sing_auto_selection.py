@@ -180,6 +180,28 @@ def test_auto_selector_caches_catalog_per_subscription_and_region() -> None:
     )
 
 
+@pytest.mark.parametrize("locations", [[], [""], ["  "]])
+def test_vc_without_region_fails_before_catalog_lookup(locations: list[str]) -> None:
+    vc = _vc("missing-region", _quota())
+    vc.locations = locations
+    client = _client([_gpu()])
+    with pytest.raises(SkuResolveError, match="missing-region.*has no region"):
+        match_vc(
+            "1x80G8-A100", vc=vc, tier="Premium", client=client,
+            catalog_cache={("sub", "westus2"): [_gpu()]},
+        )
+    client.sku.list.assert_not_called()
+
+
+def test_vc_uses_its_discovered_region() -> None:
+    client = _client([_gpu()])
+    vc = _vc("regional-vc", _quota(), region="northeurope")
+    match_vc("1x80G8-A100", vc=vc, tier="Premium", client=client)
+    client.sku.list.assert_called_once_with(
+        "northeurope", subscription_id="sub", strict=True,
+    )
+
+
 def test_failed_strict_catalog_discovery_is_not_cached() -> None:
     vc = _vc("vc", _quota())
     client = _client([_gpu()])
@@ -950,7 +972,10 @@ def test_validation_allows_empty_sing_name_but_not_aml(
 
     monkeypatch.setattr(
         "azure_jobs.shared.template.validate.read_conf",
-        lambda _path: {**base, "target": {"service": "volcano"}},
+        lambda _path: {
+            **base,
+            "target": {"service": "volcano", "cpus_per_node": 4, "memory": "8Gi"},
+        },
     )
     assert validate_template(template_path) == []
 

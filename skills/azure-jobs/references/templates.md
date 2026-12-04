@@ -138,7 +138,11 @@ config:
         container_args: {shm_size: 64Gi}
 ```
 Volcano does not use `target.name` as compute. Default code transfer uses the
-PVC. Blob archive alternative:
+PVC. Homogeneous jobs require explicit CPU and memory requests via
+`target.cpus_per_node`/`target.memory` or the legacy
+`jobs[0].submit_args.container_args.cpus`/`.memory` fields. There is no implicit
+node resource size; heterogeneous jobs declare resources on each Task.
+Blob archive alternative:
 
 ```yaml
 config:
