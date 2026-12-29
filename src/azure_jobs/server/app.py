@@ -157,6 +157,7 @@ class DaemonState:
             "uptime": time.time() - self.started_at,
             "retiring": self.retiring,
             "outstanding": self.contexts.outstanding(),
+            "mount_renewals": len(self.contexts.renewals.entries()),
             "socket": self.socket_path,
         }
 
@@ -258,6 +259,25 @@ def create_app(state: DaemonState) -> FastAPI:
     @app.get("/v2/info")
     def info() -> dict:
         return state.info()
+
+    @app.get("/v2/volcano/renewals")
+    def list_renewals() -> list[dict]:
+        return [entry.status() for entry in state.contexts.renewals.entries()]
+
+    @app.post("/v2/volcano/renewals")
+    def add_renewal(
+        mounts: dict[str, str] = Body(...), *, context: str, namespace: str, job: str,
+    ) -> dict:
+        return state.contexts.renewals.add(context, namespace, job, mounts).status()
+
+    @app.delete("/v2/volcano/renewals")
+    def remove_renewal(context: str, namespace: str, job: str) -> dict:
+        state.contexts.renewals.remove(context, namespace, job)
+        return {"job": job, "tracked": False}
+
+    @app.post("/v2/volcano/renewals:run")
+    def run_renewal(context: str, namespace: str, job: str) -> dict:
+        return state.contexts.renewals.renew_now(context, namespace, job).status()
 
     @app.post("/v2/retire")
     def retire(body: dict = Body(default={})) -> dict:

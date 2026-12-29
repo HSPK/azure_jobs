@@ -620,6 +620,75 @@ def _call_manager(action: str, operation: Callable[[], _Result]) -> _Result:
         raise click.exceptions.Exit(1) from exc
 
 
+@k8s_group.group(name="renewals")
+def renewals() -> None:
+    """Manage automatic SAS renewal for Volcano BlobFuse mounts."""
+
+
+def _show_renewals(rows: list[dict[str, str]]) -> None:
+    _render_table(
+        rows, title="Mount renewals",
+        columns=("context", "namespace", "job", "expires", "renew_at", "next_check", "error"),
+    )
+
+
+@renewals.command(name="list")
+def list_renewals() -> None:
+    """Show registered jobs, UTC deadlines and retry errors."""
+    from azure_jobs import connect
+
+    with connect() as client:
+        _show_renewals(client.mount_renewals())
+
+
+@renewals.command(name="add")
+@click.option("--context", required=True)
+@click.option("-n", "--namespace", required=True)
+@click.option("--mount", multiple=True, required=True, metavar="KEY=ACCOUNT/CONTAINER")
+@click.argument("jobs", nargs=-1, required=True)
+def add_renewals(context: str, namespace: str, mount: tuple[str, ...], jobs: tuple[str, ...]) -> None:
+    """Register existing generated Jobs with the same verified mount targets."""
+    from azure_jobs import connect
+
+    mounts = {}
+    for value in mount:
+        key, _, target = value.partition("=")
+        if not key or not target or key in mounts:
+            raise click.BadParameter("Expected unique KEY=ACCOUNT/CONTAINER pairs", param_hint="--mount")
+        mounts[key] = target
+    with connect() as client:
+        _show_renewals([client.track_mounts(context, namespace, job, mounts) for job in jobs])
+
+
+@renewals.command(name="run")
+@click.option("--context", required=True)
+@click.option("-n", "--namespace", required=True)
+@click.argument("job")
+def run_renewal(context: str, namespace: str, job: str) -> None:
+    """Renew the mounted Secret of one registered Job now."""
+    from azure_jobs import connect
+
+    with connect() as client:
+        _show_renewals([client.renew_mounts(context, namespace, job)])
+
+
+@renewals.command(name="remove")
+@click.option("--context", required=True)
+@click.option("-n", "--namespace", required=True)
+@click.argument("job")
+def remove_renewal(context: str, namespace: str, job: str) -> None:
+    """Stop tracking one Job without modifying its Secret or Pods."""
+    from azure_jobs import connect
+    from azure_jobs.client.ui import get_output_mode, show_command_result, success
+
+    with connect() as client:
+        client.untrack_mounts(context, namespace, job)
+    if get_output_mode() == "json":
+        show_command_result("k8s.renewals.remove", status="ok", job=job)
+    else:
+        success(f"Stopped tracking mount renewals for {job}")
+
+
 @main.group(name="k", hidden=True)
 def k_alias() -> None:
     """Short alias for `aj k8s`."""

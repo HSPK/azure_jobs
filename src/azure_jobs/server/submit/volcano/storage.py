@@ -146,6 +146,7 @@ def _mint_sas(account: str, container: str, expiry_hours: int) -> str:
         "--auth-mode",
         "login",
         "--as-user",
+        "--https-only",
         "-o",
         "tsv",
     ]

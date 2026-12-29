@@ -85,6 +85,8 @@ def daemon_status() -> None:
     console.print(f"pid       {info['pid']}")
     console.print(f"version   aj {info['aj_version']} (API v{info['api_version']})")
     console.print(f"contexts  {info['contexts']}")
+    if info.get("mount_renewals"):
+        console.print(f"renewals  {info['mount_renewals']}")
     console.print(f"uptime    {int(info['uptime'])}s")
     console.print(f"socket    {info['socket']}")
     if info.get("retiring"):

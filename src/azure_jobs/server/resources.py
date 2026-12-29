@@ -13,6 +13,7 @@ from typing import Any
 
 from azure_jobs.server.azure import AzureRangeLogReader
 from azure_jobs.server.submit import backend_requires_workspace, load_builtin_backends
+from azure_jobs.server.submit.volcano.renewal import RenewalQueue as RenewalQueue
 from azure_jobs.shared.contract.models import (
     CatalogItem,
     Cursor,
@@ -116,6 +117,9 @@ class WorkspaceJobs:
 class WorkspaceSubmissions:
     """Submission payload reconstruction and backend dispatch."""
 
+    def __init__(self, on_submitted: Callable | None = None) -> None:
+        self._on_submitted = on_submitted
+
     def submit(self, payload: dict, *, on_event: EventSink = None) -> SubmitOutcome:
         from azure_jobs.server.submit import get_backend
         from azure_jobs.shared.job.spec import JobEvent
@@ -135,6 +139,18 @@ class WorkspaceSubmissions:
                 )
 
         result = submission_backend.fn(spec, on_event=relay)
+        if self._on_submitted and result.status == "submitted":
+            try:
+                self._on_submitted(spec, result)
+            except Exception as exc:
+                # A post-submit failure must never cause a duplicate submission.
+                warning = (
+                    f"Job submitted, but mount renewal registration failed "
+                    f"({type(exc).__name__}); use aj k8s renewals add."
+                )
+                log.warning("%s: %s", result.azure_name, warning)
+                result.note = f"{result.note}\n{warning}".strip()
+                relay(JobEvent(kind="warning", detail=warning))
         return SubmitOutcome(
             job_name=result.job_name,
             backend_ref=result.azure_name,

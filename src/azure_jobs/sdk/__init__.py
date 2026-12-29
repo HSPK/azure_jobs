@@ -86,6 +86,27 @@ class AjClient:
         """What the daemon reports about itself: pid, version, uptime."""
         return dict(self._c.get("/v2/info") or {})
 
+    def mount_renewals(self) -> list[dict[str, str]]:
+        """List tracked Volcano mounts and upcoming renewal deadlines."""
+        return self._c.get("/v2/volcano/renewals")
+
+    def track_mounts(
+        self, context: str, namespace: str, job: str, mounts: dict[str, str],
+    ) -> dict[str, str]:
+        """Register a generated Job using mount key to account/container mappings."""
+        params = dict(context=context, namespace=namespace, job=job)
+        return self._c.post("/v2/volcano/renewals", params=params, json=mounts)
+
+    def untrack_mounts(self, context: str, namespace: str, job: str) -> None:
+        """Forget a registration without touching its Kubernetes resources."""
+        params = dict(context=context, namespace=namespace, job=job)
+        self._c.delete("/v2/volcano/renewals", params=params)
+
+    def renew_mounts(self, context: str, namespace: str, job: str) -> dict[str, str]:
+        """Renew a single registered Job ahead of its deadline."""
+        params = dict(context=context, namespace=namespace, job=job)
+        return self._c.post("/v2/volcano/renewals:run", params=params)
+
     def close(self) -> None:
         self._c.close()
 

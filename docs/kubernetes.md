@@ -13,7 +13,8 @@ The first release intentionally uses a hybrid model:
 - `install` and `login` are client-local because they use sudo, interactive
   OIDC, and the user's kubeconfig;
 - status and task-management commands also call the local `kubectl` for now;
-- Volcano submission through `aj run` remains daemon-backed.
+- Volcano submission through `aj run` and BlobFuse renewals through
+  `aj k renewals` are daemon-backed.
 
 Future work will move status, queues, Jobs, pods, logs, events, and deletion
 behind daemon APIs while keeping setup local. This is tracked in
@@ -21,6 +22,13 @@ behind daemon APIs while keeping setup local. This is tracked in
 
 See [Kubernetes management design](design/kubernetes.md) for the boundary,
 safety invariants, and migration plan.
+
+## BlobFuse renewals
+
+`aj k renewals list` shows the daemon's tracked Jobs, UTC deadlines and last
+errors. New AJ Volcano submissions with storage are enrolled automatically.
+For existing Jobs, see [mount registration and early renewal](templates.md#blobfuse-renewals).
+After upgrading an older daemon, run `aj daemon restart` to load the new routes.
 
 ## Install client tools once
 

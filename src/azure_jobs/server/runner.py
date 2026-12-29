@@ -95,6 +95,7 @@ class Daemon:
             timeout_keep_alive=75,
         )
         self._server = uvicorn.Server(config)
+        threading.Thread(target=self.state.contexts.renewals.run, daemon=True).start()
         watchdog = threading.Thread(target=self._watchdog, daemon=True)
         watchdog.start()
         try:
