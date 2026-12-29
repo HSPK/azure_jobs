@@ -116,9 +116,10 @@ class ProjectSubmissions:
 
     def __init__(self, publish: Callable[[Notification], None]) -> None:
         """Initialize workspace-independent dispatch and queue storage."""
-        from azure_jobs.server.resources import WorkspaceSubmissions
+        from azure_jobs.server.resources import RenewalQueue, WorkspaceSubmissions
 
-        self._resource = WorkspaceSubmissions()
+        self.renewals = RenewalQueue()
+        self._resource = WorkspaceSubmissions(self.renewals.submitted)
         self._publish = publish
         self._queues: dict[str, SubmissionQueue] = {}
         self._active = 0
@@ -208,6 +209,7 @@ class ContextRegistry:
         self._targets: dict[tuple[str, str], Target] = {}
         self._contexts: dict[tuple[str, str], Context] = {}
         self._project_submissions = ProjectSubmissions(publish)
+        self.renewals = self._project_submissions.renewals
         self._lock = threading.Lock()
 
     # ── resolving ────────────────────────────────────────────────────────
@@ -294,7 +296,7 @@ class ContextRegistry:
     def busy(self) -> bool:
         with self._lock:
             contexts = list(self._contexts.values())
-        return self._project_submissions.busy() or any(
+        return bool(self.renewals.entries()) or self._project_submissions.busy() or any(
             ctx.busy() for ctx in contexts
         )
 
@@ -321,6 +323,7 @@ class ContextRegistry:
             contexts = list(self._contexts.values())
             self._contexts.clear()
             self._targets.clear()
+        self.renewals.stop()
         self._project_submissions.close()
         for ctx in contexts:
             ctx.close()

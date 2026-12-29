@@ -469,7 +469,23 @@ in the Job, so WAF policy can still block a Job or the initial ConfigMap upload.
 - Kubernetes receives a mounted Secret, not environment variables;
 - storage pods are privileged for `/dev/fuse`;
 - bootstrap installs blobfuse2 or fails;
-- replacing the Secret can refresh a long job.
+- the daemon renews tracked Jobs 24 hours before expiry; blobfuse2 reloads
+  the projected credentials hourly, not immediately.
+
+Inspect `aj --json k renewals list` for deadlines and errors. New Volcano
+Jobs with storage enroll automatically. For an existing Job, verify the
+original storage keys and targets, context, namespace and generated Job name.
+Only register, renew early or remove tracking when explicitly authorized:
+
+```bash
+aj k renewals add --context CONTEXT -n NAMESPACE --mount KEY=ACCOUNT/CONTAINER JOB
+aj k renewals run --context CONTEXT -n NAMESPACE JOB
+aj k renewals remove --context CONTEXT -n NAMESPACE JOB
+```
+
+`run` updates the mounted Secret. `remove` only stops tracking. Keep the
+daemon running with valid Azure and Kubernetes logins. Check actual storage
+reads independently of upload status after rotation.
 
 Never run `kubectl get secret ... -o yaml/json`, describe/decode a Secret, or
 copy SAS-bearing manifests, raw Blob job/pod descriptions, or raw bootstrap

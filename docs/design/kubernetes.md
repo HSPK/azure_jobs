@@ -37,6 +37,7 @@ new daemon API.
 | `aj k login` | client | device-code prompt and kubeconfig |
 | status/jobs/pods/logs/events/delete | client | current hybrid implementation |
 | `aj run` with Volcano | daemon | shared submission contract |
+| `aj k renewals` | daemon | persistent per-user schedule and Azure authentication |
 
 `aj k setup` is a compatibility alias for login and does not install tools.
 

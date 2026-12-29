@@ -292,6 +292,33 @@ Native AML/Sing creates or reuses a workspace datastore and requests a
 read-write mount. Volcano uses blobfuse2 with a short-lived SAS in a mounted
 Kubernetes Secret. Storage pods are privileged for `/dev/fuse`.
 
+### BlobFuse renewals
+
+The submitting AJ daemon automatically tracks new Volcano Jobs with BlobFuse
+mounts. It checks hourly, renews 24 hours before the earlier of SAS and
+delegation expiry, and retries errors every five minutes. The Pod's hourly
+refresh loop picks up the replacement without a restart. The daemon needs
+valid Azure and Kubernetes logins, permission to mint user-delegation SAS,
+read access to the Job and Secret, and permission to patch that Secret.
+
+Use `aj k8s renewals list` for UTC deadlines and errors. To adopt an existing
+AJ Job, verify its original mount targets first, then specify every mount
+using its **storage key**, not its mount directory:
+
+```bash
+aj k8s renewals add --context example -n team --mount shared=exampleacct/dataset example-job-abcde
+aj k8s renewals remove --context example -n team example-job-abcde
+```
+
+Registration reads but does not rewrite credentials. To renew a single
+registered Job early, run `aj k8s renewals run --context example -n team example-job-abcde`.
+This updates the Secret, not the Pod's hourly reload schedule. Removal only stops
+tracking. Deleted and terminal Jobs leave the queue automatically. The
+credential-free journal is stored under `$XDG_STATE_HOME/aj` (default
+`~/.local/state/aj`), or in `AJ_RUNTIME_DIR` when explicitly set. Tracked
+Jobs prevent idle shutdown. After a host restart, start `aj daemon start`
+before the deadline; a stopped daemon cannot renew credentials.
+
 ## Code, ignores, and setup
 
 Volcano's public startup scripts (Blobfuse, azcopy/code download, and distributed
